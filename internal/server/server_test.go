@@ -775,6 +775,41 @@ func TestWaitHonorsVersionFilter(t *testing.T) {
 	}
 }
 
+// TestWaitAbortsWhenItsVersionIsReplaced: a wait for the machine's current
+// version that an update replaces before the state is reached answers 409, as
+// on Fly ("aborted: machine version was replaced while waiting for desired
+// state, started").
+func TestWaitAbortsWhenItsVersionIsReplaced(t *testing.T) {
+	h := newHarness(t)
+	m := h.createStartedMachine("demo")
+	h.settle("demo", m.ID, "stop", flaps.StateStopped)
+	version := h.getMachine("demo", m.ID).InstanceID
+
+	type result struct {
+		code int
+		body []byte
+	}
+	done := make(chan result, 1)
+	go func() {
+		c, b := h.do(http.MethodGet, "/v1/apps/demo/machines/"+m.ID+"/wait?state=started&version="+version+"&timeout=5", nil, nil)
+		done <- result{c, b}
+	}()
+	time.Sleep(100 * time.Millisecond) // the wait has read the machine by now
+	if code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID, flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:2"}}, nil); code != http.StatusOK {
+		t.Fatalf("update: %d %s", code, body)
+	}
+	select {
+	case res := <-done:
+		if res.code != http.StatusConflict ||
+			!strings.Contains(string(res.body), "aborted: machine version was replaced while waiting for desired state, started") {
+			t.Fatalf("wait on a replaced version = %d %s, want 409 aborted", res.code, res.body)
+		}
+	case <-time.After(3 * time.Second):
+		h.clk.Advance(time.Minute) // release the wait
+		t.Fatal("the wait did not end when its version was replaced")
+	}
+}
+
 // TestWaitHonorsRepeatableState is the regression for audit M3 (repeatable
 // state, folding in #23): any of several requested states satisfies the wait.
 func TestWaitHonorsRepeatableState(t *testing.T) {

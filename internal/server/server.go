@@ -962,7 +962,9 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient fl
 }
 
 // waitMachine blocks until the machine reaches the requested state or the
-// (clamped) timeout elapses, in which case it returns 408.
+// (clamped) timeout elapses, in which case it returns 408. A wait for the
+// machine's current version ends with 409, as on Fly, when an update replaces
+// that version before the state is reached.
 func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	// fly-go sends `state` repeated (any match satisfies the wait) and the
@@ -983,6 +985,10 @@ func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 	// fake clock. The poll interval below stays real time — it only paces how
 	// often state is re-checked.
 	deadline := s.clk.Now().Add(timeout)
+	// waitingOnCurrent: the version waited for was the machine's current one
+	// when the wait began. A version already replaced then is left to time
+	// out, as before: what Fly answers there has not been measured.
+	waitingOnCurrent, first := false, true
 	for {
 		m, err := s.store.GetMachine(app, mID)
 		switch {
@@ -998,8 +1004,15 @@ func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusNotFound, "app not found")
 			return
 		}
+		if first {
+			waitingOnCurrent, first = wantVersion != "" && wantVersion == m.InstanceID, false
+		}
 		if slices.Contains(states, string(m.State)) && (wantVersion == "" || wantVersion == m.InstanceID) {
 			writeJSON(w, http.StatusOK, flaps.WaitResponse{OK: true})
+			return
+		}
+		if waitingOnCurrent && m.InstanceID != wantVersion {
+			s.writeError(w, http.StatusConflict, "aborted: machine version was replaced while waiting for desired state, "+strings.Join(states, "|"))
 			return
 		}
 		if s.clk.Now().After(deadline) {

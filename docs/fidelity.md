@@ -181,6 +181,12 @@ repeated — any of the requested states satisfies the wait — and defaults to
 returns `408`. The timeout is given in seconds and clamped to the range
 [1s, 60s], matching the real service.
 
+A wait for the machine's current version ends with `409` and `aborted: machine
+version was replaced while waiting for desired state, <state>` when an update
+replaces that version before the state is reached, as on Fly. A wait for a
+version that was already replaced when the wait began still runs to its
+timeout: Fly's answer there has not been measured.
+
 ## Version churn
 
 Updating a machine mints a fresh `instance_id` unique to the new version,
@@ -410,7 +416,8 @@ mudflaps classifies one failure: creating an app whose name is taken answers
 taken`, which older clients match on.
 
 The spec documents only `200` and `400` for `/wait`; mudflaps answers a timeout
-with `408`, as the real service does in practice. Unknown apps, machines and
+with `408` and a replaced version with `409`, as the real service does in
+practice. Unknown apps, machines and
 other resources answer `404`, which the spec leaves implicit.
 
 ## What mudflaps does not do

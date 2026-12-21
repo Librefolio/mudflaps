@@ -210,6 +210,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dropped on decode, so a deployed config looked drifted on every read. They
   are now kept verbatim on the object they belong to and echoed by create,
   get, list, org list and update; an update still replaces the config whole.
+- A `wait` for the machine's current version ran to its timeout (`408`) when
+  an update replaced that version meanwhile. As on Fly, it now ends with
+  `409` (`aborted: machine version was replaced while waiting for desired
+  state, <state>`).
 - A volume's `attached_machine_id` was always `null`. It now follows the
   `config.mounts` of the app's machines: set when a machine that mounts the
   volume is created or updated, cleared when the mount is dropped or the
