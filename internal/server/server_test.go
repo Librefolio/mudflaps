@@ -927,6 +927,45 @@ func TestExecMachine(t *testing.T) {
 	}
 }
 
+// TestExecNeedsARunningMachine: exec runs only in a started machine. Fly
+// answers 412 "failed_precondition: machine not running" for a suspended one;
+// mudflaps answers the same for every other state, and the backend never sees
+// the command.
+func TestExecNeedsARunningMachine(t *testing.T) {
+	h, rec := newRecordingHarness(t)
+	if code, body := h.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: "demo", OrgSlug: "personal"}, nil); code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", code, body)
+	}
+	exec := func(id string) (int, []byte) {
+		return h.do(http.MethodPost, "/v1/apps/demo/machines/"+id+"/exec", flaps.MachineExecRequest{Command: []string{"true"}}, nil)
+	}
+	refused := func(id string, state flaps.MachineState) {
+		t.Helper()
+		before := len(rec.log())
+		code, body := exec(id)
+		if code != http.StatusPreconditionFailed || !strings.Contains(string(body), "failed_precondition: machine not running") {
+			t.Fatalf("exec in a %s machine = %d %s, want 412 machine not running", state, code, body)
+		}
+		if after := rec.log(); len(after) != before {
+			t.Fatalf("a refused exec reached the backend: %v", after[before:])
+		}
+	}
+
+	created := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	refused(created.ID, flaps.StateCreated)
+	m := h.machineIn("demo", flaps.CreateMachineRequest{})
+	refused(m.ID, flaps.StateCreating)
+	h.settle("demo", m.ID, "", flaps.StateStarted)
+	if code, body := exec(m.ID); code != http.StatusOK {
+		t.Fatalf("exec in a started machine = %d %s, want 200", code, body)
+	}
+	h.settle("demo", m.ID, "suspend", flaps.StateSuspended)
+	refused(m.ID, flaps.StateSuspended)
+	h.settle("demo", m.ID, "start", flaps.StateStarted)
+	h.settle("demo", m.ID, "stop", flaps.StateStopped)
+	refused(m.ID, flaps.StateStopped)
+}
+
 // TestPsMachine covers GET .../ps: a deterministic process list.
 func TestPsMachine(t *testing.T) {
 	h := newHarness(t)

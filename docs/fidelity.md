@@ -67,6 +67,12 @@ anything, as the spec describes; once reaped the machine is gone, so a further
 `DELETE` answers `404` where Fly, which keeps `destroyed` machines for a while,
 would succeed.
 
+`exec` runs only in a `started` machine. Fly answers `412` with
+`failed_precondition: machine not running` for a suspended one; mudflaps gives
+the same answer for every other state (`created`, a transient state,
+`stopped`, `suspended`, `failed`), which has not been measured on Fly, and the
+backend never sees the command.
+
 A destroy answers `200 {}`, while the spec's response is `{"ok": true}`.
 mudflaps keeps `{}` on purpose: upstream's `TestResponseShapesMatchFlaps`
 asks for an empty object with no `ok` member. That assertion runs

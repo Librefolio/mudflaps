@@ -229,6 +229,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in progress"). mudflaps now waits for a removal already under way, here and
   wherever it removes a container, and removes the app's volumes and network
   only once its containers are gone.
+- `exec` ran in a machine that was not started: the memory backend echoed the
+  command, the docker backend answered `500` for a suspended (paused) one. As
+  Fly does for a suspended machine, it now answers `412`
+  (`failed_precondition: machine not running`) unless the machine is
+  `started`.
 - Docker backend: an operation queued on a machine (an update, a restart)
   could run while its app was being deleted, or after its volume was, and
   create a container mounting a volume mudflaps had removed. Docker then

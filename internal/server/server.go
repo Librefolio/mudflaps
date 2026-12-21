@@ -863,7 +863,9 @@ func (s *Server) signalMachine(w http.ResponseWriter, r *http.Request) {
 }
 
 // execMachine handles POST .../exec. The backend runs the command (the memory
-// backend echoes it with exit 0, see machine.Advancer.Exec).
+// backend echoes it with exit 0, see machine.Advancer.Exec). A machine that is
+// not started is refused with 412 before the backend sees it, as Fly refuses a
+// suspended one.
 func (s *Server) execMachine(w http.ResponseWriter, r *http.Request) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	var in flaps.MachineExecRequest
@@ -879,6 +881,10 @@ func (s *Server) execMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.handleHostDown(w, checkHost("machine", m.HostStatus)) {
+		return
+	}
+	if m.State != flaps.StateStarted {
+		s.writeError(w, http.StatusPreconditionFailed, "failed_precondition: machine not running")
 		return
 	}
 	res, err := s.backend.Exec(r.Context(), app, mID, in)
