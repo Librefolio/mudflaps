@@ -485,12 +485,13 @@ type UpdateAppSecretsRequest struct {
 	Values map[string]*string `json:"values"`
 }
 
-// UpdateAppSecretsResp is the POST .../secrets response: the app's secrets
-// after the change (with the values this call set, as on Fly) and the single
-// new secrets version.
+// UpdateAppSecretsResp is the POST .../secrets response: the secrets the call
+// named (those it set with their values, as on Fly) and the single new
+// secrets version, which Fly sends twice, as version and Version.
 type UpdateAppSecretsResp struct {
-	Secrets []AppSecret `json:"secrets"`
-	Version uint64      `json:"version"`
+	Secrets      []AppSecret `json:"secrets"`
+	Version      uint64      `json:"version"`
+	VersionAgain uint64      `json:"Version"`
 }
 
 // DeleteAppSecretResp is the DELETE .../secrets/{name} response.

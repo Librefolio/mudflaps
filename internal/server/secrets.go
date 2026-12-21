@@ -2,7 +2,9 @@ package server
 
 import (
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/intentius/mudflaps/internal/flaps"
@@ -79,14 +81,23 @@ func (s *Server) updateSecrets(w http.ResponseWriter, r *http.Request) {
 	if s.handleSecretLookup(w, err) {
 		return
 	}
-	// As on Fly, the answer carries the values this call set, in clear.
-	for i := range secs {
-		if v := req.Values[secs[i].Name]; v != nil {
-			value := *v
-			secs[i].Value = &value
-		}
+	// As on Fly, the answer lists only the secrets this call named, by name:
+	// one it set with its value, in clear, and its digest; one it unset with
+	// its name alone.
+	digests := make(map[string]string, len(secs))
+	for _, sec := range secs {
+		digests[sec.Name] = sec.Digest
 	}
-	writeJSON(w, http.StatusOK, flaps.UpdateAppSecretsResp{Secrets: secs, Version: version})
+	named := make([]flaps.AppSecret, 0, len(req.Values))
+	for _, name := range slices.Sorted(maps.Keys(req.Values)) {
+		sec := flaps.AppSecret{Name: name}
+		if v := req.Values[name]; v != nil {
+			value := *v
+			sec.Value, sec.Digest = &value, digests[name]
+		}
+		named = append(named, sec)
+	}
+	writeJSON(w, http.StatusOK, flaps.UpdateAppSecretsResp{Secrets: named, Version: version, VersionAgain: version})
 }
 
 func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
