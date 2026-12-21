@@ -464,7 +464,10 @@ a single machine that means no load at all, so for an app with one machine
 the two rules stop it alike. They differ when several machines share light
 traffic: Fly stops some of them, mudflaps only those with none. The proxy's error statuses are
 mudflaps' choice; its bodies start with Fly's proxy error codes (`PR04`,
-`PM03`, `PC01`, …).
+`PM03`, …). A started machine that does not listen gets, as on Fly, a `502`
+with no body; Fly answers it only after some 36 s of trying, mudflaps after
+`-proxy-refused-retry` (`MUDFLAPS_PROXY_REFUSED_RETRY`, default `0`).
+Fly's `fly-request-id` header is not sent.
 
 ## Errors
 

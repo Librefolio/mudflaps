@@ -224,8 +224,10 @@ func TestPicksStartedMachines(t *testing.T) {
 	}
 	r.app("down")
 	r.machine("down", "x", flaps.StateStarted, nil) // nothing listens
-	if resp, body := r.get("down.localhost", "/"); resp.StatusCode != http.StatusBadGateway || !strings.HasPrefix(body, "PC01") {
-		t.Fatalf("refused connection = %d %q, want 502 PC01", resp.StatusCode, body)
+	// As on Fly: a 502 with no body, and the proxy's headers.
+	if resp, body := r.get("down.localhost", "/"); resp.StatusCode != http.StatusBadGateway || body != "" ||
+		!strings.HasPrefix(resp.Header.Get("Server"), "Fly/") || resp.Header.Get("Via") != "1.1 fly.io" {
+		t.Fatalf("refused connection = %d %q %v, want an empty 502 from Fly's proxy", resp.StatusCode, body, resp.Header)
 	}
 }
 

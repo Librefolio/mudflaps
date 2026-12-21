@@ -43,6 +43,10 @@ type Config struct {
 	// WakeTimeout bounds waiting for a woken machine (default
 	// DefaultWakeTimeout).
 	WakeTimeout time.Duration
+	// RefusedRetry tries a machine that refuses the connection again for this
+	// long before answering 502, as Fly's proxy does with a started machine
+	// that does not listen yet (some 36 s there). Zero answers at once.
+	RefusedRetry time.Duration
 }
 
 // DefaultDomain and DefaultIdleConnTimeout fill in a zero Config.
@@ -92,6 +96,10 @@ func New(cfg Config, st *store.Store, addr backend.Addresser, ctl Controller, cl
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	dial := (&net.Dialer{Timeout: dialTimeout}).DialContext
+	if cfg.RefusedRetry > 0 {
+		dial = retryRefused(dial, cfg.RefusedRetry)
+	}
 	return &Proxy{
 		cfg:   cfg,
 		store: st,
@@ -101,7 +109,7 @@ func New(cfg Config, st *store.Store, addr backend.Addresser, ctl Controller, cl
 		log:   log,
 		transport: &http.Transport{
 			Proxy:              nil,
-			DialContext:        (&net.Dialer{Timeout: dialTimeout}).DialContext,
+			DialContext:        dial,
 			IdleConnTimeout:    cfg.IdleConnTimeout,
 			DisableCompression: true,
 		},
@@ -285,7 +293,11 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, t target, host s
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, syscall.ECONNREFUSED) {
-				p.fail(w, proxyError(http.StatusBadGateway, "PC01: machine %s refused connection on port %d", t.machine.ID, t.port))
+				// Fly answers this 502 with no body; the code goes to the log.
+				p.log.Debug("proxy error", "status", http.StatusBadGateway,
+					"err", fmt.Sprintf("PC01: machine %s refused connection on port %d", t.machine.ID, t.port))
+				setErrorHeaders(w)
+				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
 			if r.Context().Err() != nil {
@@ -342,9 +354,17 @@ func (p *Proxy) fail(w http.ResponseWriter, err error) {
 		pe = proxyError(http.StatusBadGateway, "%v", err)
 	}
 	p.log.Debug("proxy error", "status", pe.status, "err", pe.body)
+	setErrorHeaders(w)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(pe.status)
 	_, _ = fmt.Fprintln(w, pe.body)
+}
+
+// setErrorHeaders sets the headers of an answer of the proxy's own, as Fly's
+// proxy sends them.
+func setErrorHeaders(w http.ResponseWriter) {
+	w.Header().Set("Server", "Fly/mudflaps")
+	w.Header().Set("Via", "1.1 fly.io")
 }
 
 // ---- serving ----

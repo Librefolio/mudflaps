@@ -80,6 +80,8 @@ func run() error {
 		"Fly Proxy: address to listen on (host:port); off when empty")
 	proxyDomain := flag.String("proxy-domain", envOr("MUDFLAPS_PROXY_DOMAIN", proxy.DefaultDomain),
 		"Fly Proxy: app <name> answers on <name>.<domain>")
+	proxyRefusedRetry := flag.Duration("proxy-refused-retry", envDuration("MUDFLAPS_PROXY_REFUSED_RETRY", 0),
+		"proxy: a machine that refuses the connection is tried again this long before the 502, as on Fly (0: 502 at once)")
 	proxyIdle := flag.Duration("proxy-idle", envDuration("MUDFLAPS_PROXY_IDLE", proxy.DefaultIdle),
 		"Fly Proxy: autostop period; machines without traffic for this long are stopped or suspended")
 	certIssueDelay := flag.String("certificate-issue-delay", os.Getenv("MUDFLAPS_CERTIFICATE_ISSUE_DELAY"),
@@ -148,7 +150,7 @@ func run() error {
 			SharedContainers: shared,
 			Labels:           labels,
 		},
-		Proxy: proxy.Config{Addr: *proxyAddr, Domain: *proxyDomain, Idle: *proxyIdle},
+		Proxy: proxy.Config{Addr: *proxyAddr, Domain: *proxyDomain, Idle: *proxyIdle, RefusedRetry: *proxyRefusedRetry},
 
 		VolumeDestroyDelay: *volumeDestroyDelay,
 

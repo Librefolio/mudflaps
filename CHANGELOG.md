@@ -91,6 +91,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Fly's request headers (`Fly-Client-IP`, `X-Forwarded-For`/`-Proto`/`-Port`/
   `-SSL`, `Fly-Forwarded-Port`, `Fly-Region`, `Via`), and closes connections
   idle for 60 s. It needs a backend that runs machines (docker).
+- Proxy: `-proxy-refused-retry` (`MUDFLAPS_PROXY_REFUSED_RETRY`, a Go
+  duration) tries a started machine that refuses the connection again for
+  that long before the `502`, as Fly's proxy does (about 36 s there); unset or
+  `0`, the `502` comes at once. That `502` now has no body, as on Fly (its
+  `PC01` code goes to the log), and the proxy's own answers carry Fly's
+  `Server: Fly/…` and `Via: 1.1 fly.io` headers.
 - Proxy autostart and autostop. A request to an app with nothing running
   wakes one machine — a suspended one first — exactly once however many
   requests arrive together, then waits (up to 60 s) for it to be started and

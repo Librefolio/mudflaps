@@ -17,6 +17,7 @@ curl http://web.localhost:8080/      # app "web"
 | `-proxy-addr` | `MUDFLAPS_PROXY_ADDR` | off | Address the proxy listens on. |
 | `-proxy-domain` | `MUDFLAPS_PROXY_DOMAIN` | `localhost` | App `<name>` answers on `<name>.<domain>`. |
 | `-proxy-idle` | `MUDFLAPS_PROXY_IDLE` | `5m` | Autostop period (see below). |
+| `-proxy-refused-retry` | `MUDFLAPS_PROXY_REFUSED_RETRY` | `0` | How long a machine that refuses the connection is tried again before the `502` (Fly: about 36 s). |
 
 The proxy needs a backend that runs machines; with `memory` mudflaps refuses to
 start.
@@ -67,8 +68,8 @@ stopped between one and two periods after its last request. Services without
 ## Errors
 
 The proxy answers in plain text, starting with Fly's proxy error code where
-one fits; the HTTP statuses are mudflaps' choice (Fly documents the codes, not
-the statuses):
+one fits, with Fly's `Server: Fly/…` and `Via: 1.1 fly.io` headers; the HTTP
+statuses are mudflaps' choice (Fly documents the codes, not the statuses):
 
 | Status | Body | When |
 | --- | --- | --- |
@@ -76,7 +77,7 @@ the statuses):
 | 503 | `PR04: no candidate machines found …` | No machine with an HTTP service, or none started and none can be woken. |
 | 503 | `PM03: machine wake timeout …` | A woken machine did not answer in time. |
 | 503 | `PM07: machine state change failed …` | The machine could not be started, or failed. |
-| 502 | `PC01: machine … refused connection on port …` | Nothing listens on the internal port. |
+| 502 | none, as on Fly (`PC01` in the log) | Nothing listens on the internal port, also after `-proxy-refused-retry`. |
 | 502 | `PM05` / `PU02` | The machine cannot be reached, or the request failed midway. |
 
 ## Not modeled
