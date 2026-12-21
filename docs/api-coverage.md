@@ -30,7 +30,7 @@ rather than a misleading success.
 | POST | `/v1/apps/{app}/machines/{id}/signal` | Send a signal (validated; not delivered). |
 | POST | `/v1/apps/{app}/machines/{id}/exec` | Exec — deterministic fake result (exit 0). |
 | GET | `/v1/apps/{app}/machines/{id}/ps` | List processes (deterministic fake). |
-| GET | `/v1/apps/{app}/machines/{id}/wait` | Block until a target state or `408`. |
+| GET | `/v1/apps/{app}/machines/{id}/wait` | Block until a target state (or any resting one, `settled`) or `408`. |
 | GET | `/v1/apps/{app}/machines/{id}/versions` | The machine's instance-ID history. |
 | GET | `/v1/apps/{app}/machines/{id}/metadata` | Read machine metadata. |
 | POST | `/v1/apps/{app}/machines/{id}/metadata/{key}` | Set a metadata key. |

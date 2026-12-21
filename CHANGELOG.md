@@ -137,6 +137,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `configured`, `acme_requested` and `has_fly_certificate`. Unset, nothing
   changes: certificates stay pending. Asking again for a hostname's
   certificate does not restart its issuance.
+- `created` as a phase, a Fly behavior to turn on: with
+  `-created-settle-delay` (`MUDFLAPS_CREATED_SETTLE_DELAY`, a Go duration;
+  3.2 s measured on Fly on 2026-12-21) a machine created with `skip_launch`
+  moves by itself to `stopped` that long after its creation, with an `update`
+  event and the same version, and a `start` while it is `created` answers
+  `412` (`failed_precondition: unable to start machine from current state:
+  'created'`). Unset, nothing changes: such a machine stays `created` and a
+  `start` boots it.
+- `GET …/wait?state=settled` waits for a resting state: `started`, `stopped`,
+  `suspended` or `failed`. A `created` machine is not settled yet.
 
 ### Changed
 

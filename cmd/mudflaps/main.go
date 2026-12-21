@@ -80,6 +80,8 @@ func run() error {
 		"Fly Proxy: autostop period; machines without traffic for this long are stopped or suspended")
 	certIssueDelay := flag.String("certificate-issue-delay", os.Getenv("MUDFLAPS_CERTIFICATE_ISSUE_DELAY"),
 		"ACME certificates are issued this long after they are requested (a duration; 0s: at once); unset, they stay pending")
+	createdSettle := flag.String("created-settle-delay", os.Getenv("MUDFLAPS_CREATED_SETTLE_DELAY"),
+		"a machine created with skip_launch moves to stopped this long after its creation, and cannot be started before (a duration; 0s: at once); unset, it stays created")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -106,6 +108,14 @@ func run() error {
 			return fmt.Errorf("certificate issue delay: %w", err)
 		}
 		issueDelay = &d
+	}
+	var settleDelay *time.Duration
+	if *createdSettle != "" {
+		d, err := time.ParseDuration(*createdSettle)
+		if err != nil {
+			return fmt.Errorf("created settle delay: %w", err)
+		}
+		settleDelay = &d
 	}
 	srv, err := server.Open(server.Options{
 		Version: version,
@@ -135,6 +145,7 @@ func run() error {
 		Proxy: proxy.Config{Addr: *proxyAddr, Domain: *proxyDomain, Idle: *proxyIdle},
 
 		CertificateIssueDelay: issueDelay,
+		CreatedSettleDelay:    settleDelay,
 	})
 	if err != nil {
 		return err

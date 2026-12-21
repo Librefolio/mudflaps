@@ -761,6 +761,151 @@ func TestSkipLaunchRestsInCreated(t *testing.T) {
 	}
 }
 
+// TestCreatedStaysWithoutSettleDelay: without a CreatedSettleDelay nothing
+// changes. A skip_launch machine stays created, however long, and a start
+// boots it.
+func TestCreatedStaysWithoutSettleDelay(t *testing.T) {
+	h := newHarness(t)
+	h.createStartedMachine("demo")
+	m := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	h.clk.Advance(24 * time.Hour)
+	if got := h.getMachine("demo", m.ID).State; got != flaps.StateCreated {
+		t.Fatalf("state a day later = %q, want created", got)
+	}
+	h.settle("demo", m.ID, "start", flaps.StateStarted)
+}
+
+// TestCreatedSettlesAtOnce: with a CreatedSettleDelay of 0s the machine
+// settles in stopped at the first tick of the clock; until then it is created
+// and a start answers 412, and once stopped a start boots it.
+func TestCreatedSettlesAtOnce(t *testing.T) {
+	var zero time.Duration
+	h := newHarnessWith(t, Options{CreatedSettleDelay: &zero})
+	h.createStartedMachine("demo")
+	m := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	if m.State != flaps.StateCreated {
+		t.Fatalf("skip_launch state = %q, want created", m.State)
+	}
+	if code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID+"/start", nil, nil); code != http.StatusPreconditionFailed {
+		t.Fatalf("start of a created machine = %d %s, want 412", code, body)
+	}
+	h.clk.Advance(0)
+	if got := h.getMachine("demo", m.ID).State; got != flaps.StateStopped {
+		t.Fatalf("state with no time passed = %q, want stopped", got)
+	}
+	h.settle("demo", m.ID, "start", flaps.StateStarted)
+}
+
+// TestZeroCreatedSettleDelayDuringAnUpdate: with a CreatedSettleDelay of 0s,
+// an update that replaces the created machine before it settles is waited
+// for, without spinning, and the machine does not stay created.
+func TestZeroCreatedSettleDelayDuringAnUpdate(t *testing.T) {
+	var zero time.Duration
+	h := newHarnessWith(t, Options{CreatedSettleDelay: &zero})
+	h.createStartedMachine("demo")
+	m := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID, flaps.CreateMachineRequest{
+		Config: &flaps.MachineConfig{Image: "nginx:2"},
+	}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("update: %d %s", code, body)
+	}
+	h.clk.Advance(time.Hour)
+	switch got := h.getMachine("demo", m.ID).State; got {
+	case flaps.StateStarted, flaps.StateStopped:
+	default:
+		t.Fatalf("state after the update = %q, want it settled", got)
+	}
+}
+
+// TestCreatedSettlesToStopped: with a short CreatedSettleDelay (Fly's 3.2 s) a
+// skip_launch machine behaves as on Fly. A start answers 412 while it is
+// created; after the delay it is stopped, with an update event and the same
+// version, a wait for "settled" ends there, and a start answers 200 and boots
+// it.
+func TestCreatedSettlesToStopped(t *testing.T) {
+	delay := 3200 * time.Millisecond
+	h := newHarnessWith(t, Options{CreatedSettleDelay: &delay})
+	h.createStartedMachine("demo")
+	m := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	if m.State != flaps.StateCreated {
+		t.Fatalf("skip_launch state = %q, want created", m.State)
+	}
+	code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID+"/start", nil, nil)
+	if code != http.StatusPreconditionFailed || !strings.Contains(string(body), "failed_precondition: unable to start machine from current state: 'created'") {
+		t.Fatalf("start of a created machine = %d %s, want 412", code, body)
+	}
+
+	type result struct {
+		code int
+		body []byte
+	}
+	done := make(chan result, 1)
+	go func() {
+		c, b := h.do(http.MethodGet, "/v1/apps/demo/machines/"+m.ID+"/wait?state=settled&timeout=10", nil, nil)
+		done <- result{c, b}
+	}()
+	time.Sleep(100 * time.Millisecond) // the wait has read the machine by now
+	h.clk.Advance(3 * time.Second)
+	select {
+	case res := <-done:
+		t.Fatalf("the wait for settled ended while the machine was created: %d %s", res.code, res.body)
+	default:
+	}
+	if got := h.getMachine("demo", m.ID); got.State != flaps.StateCreated {
+		t.Fatalf("state before the delay = %q, want created", got.State)
+	}
+	h.clk.Advance(200 * time.Millisecond)
+	select {
+	case res := <-done:
+		if res.code != http.StatusOK {
+			t.Fatalf("wait for settled = %d %s, want 200", res.code, res.body)
+		}
+	case <-time.After(3 * time.Second):
+		h.clk.Advance(time.Minute) // release the wait
+		t.Fatal("the wait for settled did not end at stopped")
+	}
+	got := h.getMachine("demo", m.ID)
+	if got.State != flaps.StateStopped || got.InstanceID != m.InstanceID {
+		t.Fatalf("after the delay: state %q instance %q, want stopped, %q", got.State, got.InstanceID, m.InstanceID)
+	}
+	if ev := got.Events[0]; ev.Type != flaps.EventUpdate || ev.Status != string(flaps.StateStopped) {
+		t.Fatalf("last event = %+v, want update/stopped", ev)
+	}
+	h.settle("demo", m.ID, "start", flaps.StateStarted)
+}
+
+// TestCreatedSettlesAfterAnUpdate: an update with skip_launch leaves a created
+// machine created, with a new version; it still settles in stopped once the
+// delay has passed, and a start boots it.
+func TestCreatedSettlesAfterAnUpdate(t *testing.T) {
+	delay := 3200 * time.Millisecond
+	h := newHarnessWith(t, Options{CreatedSettleDelay: &delay})
+	h.createStartedMachine("demo")
+	m := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID, flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:2"}, SkipLaunch: true}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("update: %d %s", code, body)
+	}
+	got := h.getMachine("demo", m.ID)
+	if got.State != flaps.StateCreated || got.InstanceID == m.InstanceID {
+		t.Fatalf("after the update: state %q instance %q, want created with a new version", got.State, got.InstanceID)
+	}
+	h.clk.Advance(delay)
+	if got := h.getMachine("demo", m.ID); got.State != flaps.StateStopped {
+		t.Fatalf("state after the delay = %q, want stopped", got.State)
+	}
+	h.settle("demo", m.ID, "start", flaps.StateStarted)
+}
+
+// TestNegativeCreatedSettleDelay: a delay cannot be negative.
+func TestNegativeCreatedSettleDelay(t *testing.T) {
+	d := -time.Second
+	if _, err := Open(Options{CreatedSettleDelay: &d}); err == nil || !strings.Contains(err.Error(), "created settle delay") {
+		t.Fatalf("Open with a negative delay: %v, want an error", err)
+	}
+}
+
 // TestDestroyReapsAndBlocksResurrection is the regression for audit M2.
 func TestDestroyReapsAndBlocksResurrection(t *testing.T) {
 	h := newHarness(t)

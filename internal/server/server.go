@@ -125,6 +125,11 @@ type Options struct {
 	// after it was requested (zero: at once), as if its DNS had validated.
 	// Unset, certificates stay pending: nothing validates DNS here.
 	CertificateIssueDelay *time.Duration
+	// CreatedSettleDelay, when set, moves a machine created with skip_launch
+	// from created to stopped that long after its creation (zero: at once),
+	// as Fly does, and a start of a created machine is then refused with 412.
+	// Unset, such a machine stays created and a start boots it.
+	CreatedSettleDelay *time.Duration
 }
 
 // Server holds the mudflaps state and serves the API.
@@ -143,6 +148,8 @@ type Server struct {
 	// certIssueDelay is Options.CertificateIssueDelay: nil never issues.
 	certIssueDelay *time.Duration
 	mux            *http.ServeMux
+	// createdSettleDelay is Options.CreatedSettleDelay: nil never settles.
+	createdSettleDelay *time.Duration
 }
 
 // backendNames lists the backends Open accepts, the default first.
@@ -163,6 +170,9 @@ func Open(opts Options) (*Server, error) {
 	}
 	if d := opts.CertificateIssueDelay; d != nil && *d < 0 {
 		return nil, fmt.Errorf("negative certificate issue delay %s", *d)
+	}
+	if d := opts.CreatedSettleDelay; d != nil && *d < 0 {
+		return nil, fmt.Errorf("negative created settle delay %s", *d)
 	}
 	st := store.New()
 	var be backend.Backend
@@ -285,6 +295,8 @@ func newServer(opts Options, st *store.Store, be backend.Backend) *Server {
 		updatePromoteDelay: opts.UpdatePromoteDelay,
 
 		certIssueDelay: opts.CertificateIssueDelay,
+
+		createdSettleDelay: opts.CreatedSettleDelay,
 	}
 	s.routes()
 	return s
@@ -595,6 +607,8 @@ func (s *Server) createMachine(w http.ResponseWriter, r *http.Request) {
 	}
 	if !req.SkipLaunch {
 		s.backend.Create(app, created.ID)
+	} else if d := s.createdSettleDelay; d != nil {
+		s.clk.AfterFunc(*d, func() { s.settleCreated(app, created.ID) })
 	}
 	writeJSON(w, http.StatusOK, created)
 }
@@ -876,7 +890,7 @@ func (s *Server) deleteMachine(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startMachine(w http.ResponseWriter, r *http.Request) {
 	// Start returns a MachineStartResponse (with the previous state), matching
 	// fly-go/flaps.
-	if prev, ok := s.transition(w, r, flaps.StateStarting, nil, s.backend.Start); ok {
+	if prev, ok := s.transition(w, r, flaps.StateStarting, s.startable, s.backend.Start); ok {
 		writeJSON(w, http.StatusOK, flaps.MachineStartResponse{Status: "ok", PreviousState: string(prev)})
 	}
 }
@@ -1036,6 +1050,59 @@ func restartable(state flaps.MachineState) error {
 	return failedPrecondition("unable to restart machine, not currently started or stopped")
 }
 
+// startable is Fly's precondition of a start, where created is a phase: with a
+// CreatedSettleDelay a created machine cannot be started until it has settled
+// in stopped.
+func (s *Server) startable(state flaps.MachineState) error {
+	if state == flaps.StateCreated && s.createdSettleDelay != nil {
+		return failedPrecondition("unable to start machine from current state: 'created'")
+	}
+	return nil
+}
+
+// settleCreated moves a machine created with skip_launch to stopped, with an
+// update event and its version, as Fly does a few seconds after the create;
+// an update with skip_launch meanwhile leaves it created, with a new version,
+// and it settles all the same. A machine that has left created is left alone
+// (none comes back to it), but one being replaced is looked at again a delay
+// later (never sooner than createdSettleRecheck, so that a delay of 0s does
+// not spin while the update runs): the update may still leave it created.
+func (s *Server) settleCreated(app, mID string) {
+	again := false
+	_, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
+		if m.State == flaps.StateReplacing {
+			again = true
+			return nil
+		}
+		if m.State != flaps.StateCreated {
+			return nil
+		}
+		m.State = flaps.StateStopped
+		if n := len(m.Versions); n > 0 {
+			m.Versions[n-1].State = flaps.StateStopped
+		}
+		m.AddEvent(flaps.MachineEvent{
+			ID:        id.Instance(),
+			Type:      flaps.EventUpdate,
+			Status:    string(flaps.StateStopped),
+			Source:    flaps.EventSourceFlyd,
+			Timestamp: s.clk.Now().UnixMilli(),
+		})
+		return nil
+	})
+	if err != nil {
+		s.log.Debug("created settle skipped", "app", app, "machine", mID, "err", err)
+		return
+	}
+	if again {
+		s.clk.AfterFunc(max(*s.createdSettleDelay, createdSettleRecheck), func() { s.settleCreated(app, mID) })
+	}
+}
+
+// createdSettleRecheck is the shortest wait before settleCreated looks again at
+// a machine being replaced.
+const createdSettleRecheck = 250 * time.Millisecond
+
 // transition sets a transient state and schedules the advance to rest. allowed,
 // when not nil, vets the machine's current state (after its host): an error
 // that is a failedPrecondition answers 412 and changes nothing. It returns the
@@ -1118,7 +1185,7 @@ func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 		if first {
 			waitingOnCurrent, first = wantVersion != "" && wantVersion == m.InstanceID, false
 		}
-		if slices.Contains(states, string(m.State)) && (wantVersion == "" || wantVersion == m.InstanceID) {
+		if waitSatisfied(states, m.State) && (wantVersion == "" || wantVersion == m.InstanceID) {
 			writeJSON(w, http.StatusOK, flaps.WaitResponse{OK: true})
 			return
 		}
@@ -1136,6 +1203,21 @@ func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(waitPollInterval):
 		}
 	}
+}
+
+// settledStates are the states a wait for "settled" accepts: the resting ones
+// but created, which on Fly is still on its way to stopped or started.
+var settledStates = map[flaps.MachineState]bool{
+	flaps.StateStarted:   true,
+	flaps.StateStopped:   true,
+	flaps.StateSuspended: true,
+	flaps.StateFailed:    true,
+}
+
+// waitSatisfied reports whether a machine in state ends a wait for states:
+// one of them, or "settled" and a settled state.
+func waitSatisfied(states []string, state flaps.MachineState) bool {
+	return slices.Contains(states, string(state)) || (slices.Contains(states, "settled") && settledStates[state])
 }
 
 // ---- metadata ----

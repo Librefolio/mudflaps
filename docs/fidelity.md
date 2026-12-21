@@ -61,6 +61,17 @@ other state (`created`, a transient state, `suspended`, `failed`) it answers
 `412` with `failed_precondition: unable to restart machine, not currently
 started or stopped`, and the machine stays as it was.
 
+On Fly `created` is a phase: a machine created with `skip_launch` moves by
+itself to `stopped` 3.2 s later (measured on 2026-12-21), with an `update`
+event and the same version, and a start before then answers `412` with
+`failed_precondition: unable to start machine from current state: 'created'`.
+mudflaps keeps its own behavior by default, so that a machine stays `created`
+and a start boots it. Fly's is there to turn on: with `-created-settle-delay`
+(`MUDFLAPS_CREATED_SETTLE_DELAY`, a Go duration; `3.2s` for Fly's timing, `0s`
+to settle at once) the machine settles in `stopped` that long after its
+creation and a start while it is `created` answers that `412`. An update with
+`skip_launch` meanwhile does not keep it `created`.
+
 A bare `DELETE` destroys only a machine at rest — `stopped`, `suspended` or
 `failed`, the states of the spec's list that mudflaps has (it has no `pending`
 or `archived`). Any other state, `created` and the transient states included,
@@ -183,7 +194,9 @@ repeated — any of the requested states satisfies the wait — and defaults to
 `started`. `version` scopes the wait to a specific machine version
 (`instance_id`); `instance_id` is also accepted. If the timeout elapses first it
 returns `408`. The timeout is given in seconds and clamped to the range
-[1s, 60s], matching the real service.
+[1s, 60s], matching the real service. `state=settled` accepts any resting
+state but `created` (`started`, `stopped`, `suspended`, `failed`): on Fly a
+wait for `settled` on a `created` machine ends when it moves to `stopped`.
 
 A wait for the machine's current version ends with `409` and `aborted: machine
 version was replaced while waiting for desired state, <state>` when an update
