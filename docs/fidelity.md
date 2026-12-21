@@ -21,6 +21,7 @@ stateDiagram-v2
     stopping --> stopped
     stopped --> starting: POST start
     started --> restarting: POST restart
+    stopped --> restarting: POST restart
     restarting --> started
     started --> suspending: POST suspend
     suspending --> suspended
@@ -50,6 +51,11 @@ update with `skip_launch` records the new version without booting it: the
 machine is replaced and rests in `stopped`, or stays `created` if it never
 booted. A destroyed machine is removed, so a subsequent operation returns
 `404` rather than resurrecting it.
+
+A restart is accepted only from `started` or `stopped`, as on Fly; from any
+other state (`created`, a transient state, `suspended`, `failed`) it answers
+`412` with `failed_precondition: unable to restart machine, not currently
+started or stopped`, and the machine stays as it was.
 
 A bare `DELETE` destroys only a machine at rest — `stopped`, `suspended` or
 `failed`, the states of the spec's list that mudflaps has (it has no `pending`

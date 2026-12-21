@@ -216,6 +216,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   machine is destroyed.
 - Every machine had the same `private_ip`. Each now gets a distinct address
   inside its app's `network_cidr`.
+- A restart went ahead from any state. As on Fly, it is now accepted only from
+  `started` or `stopped`; otherwise it answers `412` (`failed_precondition:
+  unable to restart machine, not currently started or stopped`).
 - An update ignored `skip_launch` and always booted the new version. With
   `skip_launch` the new version is recorded without booting: the machine goes
   through `replacing` and rests in `stopped` (an `update` event, no `launch`),

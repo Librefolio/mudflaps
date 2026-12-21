@@ -765,7 +765,7 @@ func (s *Server) deleteMachine(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startMachine(w http.ResponseWriter, r *http.Request) {
 	// Start returns a MachineStartResponse (with the previous state), matching
 	// fly-go/flaps.
-	if prev, ok := s.transition(w, r, flaps.StateStarting, s.backend.Start); ok {
+	if prev, ok := s.transition(w, r, flaps.StateStarting, nil, s.backend.Start); ok {
 		writeJSON(w, http.StatusOK, flaps.MachineStartResponse{Status: "ok", PreviousState: string(prev)})
 	}
 }
@@ -778,15 +778,17 @@ func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeJSON(w, r, &in) {
 		return
 	}
-	if _, ok := s.transition(w, r, flaps.StateStopping, s.backend.Stop); ok {
+	if _, ok := s.transition(w, r, flaps.StateStopping, nil, s.backend.Stop); ok {
 		writeJSON(w, http.StatusOK, struct{}{})
 	}
 }
 
+// restartMachine restarts a started or stopped machine; from any other state
+// Fly refuses it with 412, and so does mudflaps.
 func (s *Server) restartMachine(w http.ResponseWriter, r *http.Request) {
 	// force_stop is accepted (mudflaps settles instantly regardless).
 	_ = r.URL.Query().Get("force_stop")
-	if _, ok := s.transition(w, r, flaps.StateRestarting, s.backend.Restart); ok {
+	if _, ok := s.transition(w, r, flaps.StateRestarting, restartable, s.backend.Restart); ok {
 		writeJSON(w, http.StatusOK, struct{}{})
 	}
 }
@@ -794,7 +796,7 @@ func (s *Server) restartMachine(w http.ResponseWriter, r *http.Request) {
 // suspendMachine moves a machine suspending -> suspended. Resume is a normal
 // start.
 func (s *Server) suspendMachine(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.transition(w, r, flaps.StateSuspending, s.backend.Suspend); ok {
+	if _, ok := s.transition(w, r, flaps.StateSuspending, nil, s.backend.Suspend); ok {
 		writeJSON(w, http.StatusOK, struct{}{})
 	}
 }
@@ -903,11 +905,27 @@ func (s *Server) psMachine(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, procs)
 }
 
-// transition sets a transient state and schedules the advance to rest. It
-// returns the machine's previous state and whether it succeeded; on failure it
-// has already written the error response, and the caller writes the success
-// body (which differs per endpoint).
-func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient flaps.MachineState, advance func(app, id string)) (flaps.MachineState, bool) {
+// failedPrecondition is an operation refused because of the machine's state:
+// it answers 412 with Fly's failed_precondition message.
+type failedPrecondition string
+
+func (e failedPrecondition) Error() string { return "failed_precondition: " + string(e) }
+
+// restartable is Fly's precondition of a restart.
+func restartable(state flaps.MachineState) error {
+	if state == flaps.StateStarted || state == flaps.StateStopped {
+		return nil
+	}
+	return failedPrecondition("unable to restart machine, not currently started or stopped")
+}
+
+// transition sets a transient state and schedules the advance to rest. allowed,
+// when not nil, vets the machine's current state (after its host): an error
+// that is a failedPrecondition answers 412 and changes nothing. It returns the
+// machine's previous state and whether it succeeded; on failure it has already
+// written the error response, and the caller writes the success body (which
+// differs per endpoint).
+func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient flaps.MachineState, allowed func(flaps.MachineState) error, advance func(app, id string)) (flaps.MachineState, bool) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	if s.rejectIfLeased(w, r, app, mID) {
 		return "", false
@@ -920,11 +938,16 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient fl
 		if err := checkHost("machine", m.HostStatus); err != nil {
 			return err
 		}
+		if allowed != nil {
+			if err := allowed(m.State); err != nil {
+				return err
+			}
+		}
 		prev = m.State
 		m.State = transient
 		return nil
 	})
-	if s.handleHostDown(w, err) || s.handleLookupError(w, err) {
+	if s.handleFailedPrecondition(w, err) || s.handleHostDown(w, err) || s.handleLookupError(w, err) {
 		return "", false
 	}
 	s.touch(app, mID)
@@ -1251,6 +1274,17 @@ func (s *Server) rejectFutureSecrets(w http.ResponseWriter, app string, minVersi
 	}
 	s.writeError(w, http.StatusPreconditionFailed, fmt.Sprintf(
 		"failed_precondition: min_secrets_version %d is newer than the app's secrets version %d", *minVersion, current))
+	return true
+}
+
+// handleFailedPrecondition writes a 412 when err is a failedPrecondition and
+// reports whether it wrote a response.
+func (s *Server) handleFailedPrecondition(w http.ResponseWriter, err error) bool {
+	var fp failedPrecondition
+	if !errors.As(err, &fp) {
+		return false
+	}
+	s.writeError(w, http.StatusPreconditionFailed, fp.Error())
 	return true
 }
 

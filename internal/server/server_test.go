@@ -639,6 +639,40 @@ func (h *harness) settle(app, id, op string, want flaps.MachineState) {
 	}
 }
 
+// TestRestartOnlyFromStartedOrStopped: as on Fly, a restart is refused with
+// 412 unless the machine is started or stopped — also while it is created
+// (skip_launch), still booting, or suspended — and the refusal changes nothing.
+func TestRestartOnlyFromStartedOrStopped(t *testing.T) {
+	h := newHarness(t)
+	if code, body := h.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: "demo", OrgSlug: "personal"}, nil); code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", code, body)
+	}
+	refused := func(id string, state flaps.MachineState) {
+		t.Helper()
+		code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+id+"/restart", nil, nil)
+		if code != http.StatusPreconditionFailed ||
+			!strings.Contains(string(body), "failed_precondition: unable to restart machine, not currently started or stopped") {
+			t.Fatalf("restart of a %s machine = %d %s, want 412 failed_precondition", state, code, body)
+		}
+		if got := h.getMachine("demo", id).State; got != state {
+			t.Fatalf("a refused restart moved the machine from %s to %s", state, got)
+		}
+	}
+
+	created := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	refused(created.ID, flaps.StateCreated)
+
+	m := h.machineIn("demo", flaps.CreateMachineRequest{})
+	refused(m.ID, flaps.StateCreating) // still booting
+	h.settle("demo", m.ID, "", flaps.StateStarted)
+	h.settle("demo", m.ID, "restart", flaps.StateStarted)
+	h.settle("demo", m.ID, "suspend", flaps.StateSuspended)
+	refused(m.ID, flaps.StateSuspended)
+	h.settle("demo", m.ID, "start", flaps.StateStarted)
+	h.settle("demo", m.ID, "stop", flaps.StateStopped)
+	h.settle("demo", m.ID, "restart", flaps.StateStarted)
+}
+
 // TestStopAcceptsDurationStringTimeout is the regression for audit H1: fly-go
 // sends `timeout` as a duration string ("0s"), and stop must accept it, not 400.
 func TestStopAcceptsDurationStringTimeout(t *testing.T) {
