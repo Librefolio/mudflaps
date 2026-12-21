@@ -351,6 +351,14 @@ func (s *Store) UpdateMachine(app, id string, fn func(m *flaps.Machine) error) (
 		*m = *before
 		return flaps.Machine{}, err
 	}
+	// A pending update's config is checked when the update arrives, so that
+	// it is refused then rather than when it is promoted.
+	if p := m.Pending; p != nil && p.Request.Config != nil && (before.Pending == nil || before.Pending.InstanceID != p.InstanceID) {
+		if err := e.checkMounts(&flaps.Machine{ID: m.ID, Config: p.Request.Config}, mountedVolumes(before)); err != nil {
+			*m = *before
+			return flaps.Machine{}, err
+		}
+	}
 	e.syncAttachments(m)
 	e.markInitialized(m)
 	m.HostStatus = before.HostStatus
@@ -512,6 +520,15 @@ func cloneMachine(m *flaps.Machine) *flaps.Machine {
 	if m.MinSecretsVersion != nil {
 		v := *m.MinSecretsVersion
 		c.MinSecretsVersion = &v
+	}
+	if m.Pending != nil {
+		p := *m.Pending
+		p.Request.Config = cloneMachine(&flaps.Machine{Config: p.Request.Config}).Config
+		if v := p.Request.MinSecretsVersion; v != nil {
+			msv := *v
+			p.Request.MinSecretsVersion = &msv
+		}
+		c.Pending = &p
 	}
 	return &c
 }

@@ -124,6 +124,19 @@ type Machine struct {
 	// part of the wire contract.
 	MinSecretsVersion *uint64 `json:"-"`
 	SkipSecrets       bool    `json:"-"`
+
+	// Pending is an update accepted but not promoted yet: until then the
+	// machine keeps its version and config (see the server's
+	// UpdatePromoteDelay). Internal.
+	Pending *PendingUpdate `json:"-"`
+}
+
+// PendingUpdate is an update waiting to be promoted: the version it makes, the
+// request it applies, and the machine's state when it arrived.
+type PendingUpdate struct {
+	InstanceID string
+	Request    CreateMachineRequest
+	From       MachineState
 }
 
 // HostStatus is the health of the host behind a machine or volume.

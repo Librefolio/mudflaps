@@ -1093,6 +1093,134 @@ func TestClampTimeoutFloor(t *testing.T) {
 	}
 }
 
+// TestUpdatePromotedAfterADelay: with an UpdatePromoteDelay an update is
+// asynchronous, as on Fly. The response carries the new version, created;
+// reads keep the old version and config, replacing, until the delay ends; a
+// wait for the old version then answers 409, and one for the new version
+// succeeds once it is started.
+func TestUpdatePromotedAfterADelay(t *testing.T) {
+	h := newHarnessWith(t, Options{UpdatePromoteDelay: 3 * time.Second})
+	m := h.createStartedMachine("demo")
+
+	code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID, flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:2"}}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("update: %d %s", code, body)
+	}
+	var resp flaps.Machine
+	h.mustJSON(body, &resp)
+	if resp.State != flaps.StateCreated || resp.InstanceID == m.InstanceID || resp.Config.Image != "nginx:2" {
+		t.Fatalf("update response: state %q instance %q image %q, want created, a new instance, nginx:2", resp.State, resp.InstanceID, resp.Config.Image)
+	}
+	got := h.getMachine("demo", m.ID)
+	if got.State != flaps.StateReplacing || got.InstanceID != m.InstanceID || got.Config.Image != "nginx" {
+		t.Fatalf("during the delay: state %q instance %q image %q, want replacing, the old instance, nginx", got.State, got.InstanceID, got.Config.Image)
+	}
+
+	// A wait for the version reads show, as a client that reads the machine
+	// after the update would send.
+	type result struct {
+		code int
+		body []byte
+	}
+	done := make(chan result, 1)
+	go func() {
+		c, b := h.do(http.MethodGet, "/v1/apps/demo/machines/"+m.ID+"/wait?state=started&version="+m.InstanceID+"&timeout=10", nil, nil)
+		done <- result{c, b}
+	}()
+	time.Sleep(100 * time.Millisecond) // the wait has read the machine by now
+	h.clk.Advance(2 * time.Second)
+	if got := h.getMachine("demo", m.ID); got.InstanceID != m.InstanceID {
+		t.Fatalf("instance before the delay ended = %q, want the old one", got.InstanceID)
+	}
+	select {
+	case res := <-done:
+		t.Fatalf("the wait ended before the promotion: %d %s", res.code, res.body)
+	default:
+	}
+
+	h.clk.Advance(time.Second)
+	select {
+	case res := <-done:
+		if res.code != http.StatusConflict {
+			t.Fatalf("wait on the old version = %d %s, want 409", res.code, res.body)
+		}
+	case <-time.After(3 * time.Second):
+		h.clk.Advance(time.Minute) // release the wait
+		t.Fatal("the wait on the old version did not end at the promotion")
+	}
+	h.clk.Advance(time.Hour)
+	got = h.getMachine("demo", m.ID)
+	if got.State != flaps.StateStarted || got.InstanceID != resp.InstanceID || got.Config.Image != "nginx:2" {
+		t.Fatalf("after the promotion: state %q instance %q image %q, want started, %q, nginx:2", got.State, got.InstanceID, got.Config.Image, resp.InstanceID)
+	}
+	if code, body := h.do(http.MethodGet, "/v1/apps/demo/machines/"+m.ID+"/wait?state=started&version="+resp.InstanceID+"&timeout=5", nil, nil); code != http.StatusOK {
+		t.Fatalf("wait on the new version = %d %s", code, body)
+	}
+}
+
+// TestUpdateDuringItsPromoteDelay: a second update while the first waits for
+// its promotion replaces it (current_version may name either version), and a
+// stopped machine still rests in stopped after the promotion.
+func TestUpdateDuringItsPromoteDelay(t *testing.T) {
+	h := newHarnessWith(t, Options{UpdatePromoteDelay: 3 * time.Second})
+	m := h.createStartedMachine("demo")
+	h.settle("demo", m.ID, "stop", flaps.StateStopped)
+	update := func(image, current string) flaps.Machine {
+		t.Helper()
+		code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID,
+			flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: image}, CurrentVersion: current}, nil)
+		if code != http.StatusOK {
+			t.Fatalf("update to %s: %d %s", image, code, body)
+		}
+		var resp flaps.Machine
+		h.mustJSON(body, &resp)
+		return resp
+	}
+	first := update("nginx:2", m.InstanceID)
+	h.clk.Advance(time.Second)
+	second := update("nginx:3", first.InstanceID)
+	h.clk.Advance(2 * time.Second) // the first update's promotion: nothing happens
+	if got := h.getMachine("demo", m.ID); got.InstanceID != m.InstanceID || got.State != flaps.StateReplacing {
+		t.Fatalf("after the first delay: instance %q state %q, want the old instance, replacing", got.InstanceID, got.State)
+	}
+	h.clk.Advance(time.Hour)
+	got := h.getMachine("demo", m.ID)
+	if got.InstanceID != second.InstanceID || got.Config.Image != "nginx:3" || got.State != flaps.StateStopped {
+		t.Fatalf("after the promotion: instance %q image %q state %q, want %q, nginx:3, stopped", got.InstanceID, got.Config.Image, got.State, second.InstanceID)
+	}
+	if code, _ := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID,
+		flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:4"}, CurrentVersion: first.InstanceID}, nil); code != http.StatusConflict {
+		t.Fatalf("update on a superseded version = %d, want 409", code)
+	}
+}
+
+// TestPromoteDelayChecksMountsAtTheUpdate: an update that would mount a volume
+// another machine holds is refused when it arrives, not when it is promoted.
+func TestPromoteDelayChecksMountsAtTheUpdate(t *testing.T) {
+	h := newHarnessWith(t, Options{UpdatePromoteDelay: 3 * time.Second})
+	holder := h.createStartedMachine("demo")
+	vol := h.createVolume("demo", flaps.CreateVolumeRequest{Name: "data"})
+	mounting := &flaps.MachineConfig{Image: "nginx", Mounts: []flaps.MachineMount{{Volume: vol.ID, Path: "/data"}}}
+	if code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+holder.ID, flaps.CreateMachineRequest{Config: mounting}, nil); code != http.StatusOK {
+		t.Fatalf("update of the holder: %d %s", code, body)
+	}
+	other := h.machineIn("demo", flaps.CreateMachineRequest{})
+	h.clk.Advance(time.Hour)
+	if code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+other.ID, flaps.CreateMachineRequest{Config: mounting}, nil); code != http.StatusPreconditionFailed {
+		t.Fatalf("update onto the held volume = %d %s, want 412", code, body)
+	}
+	if got := h.getMachine("demo", other.ID); got.State != flaps.StateStarted || got.InstanceID != other.InstanceID {
+		t.Fatalf("refused update changed the machine: state %q instance %q", got.State, got.InstanceID)
+	}
+}
+
+// TestNegativeUpdatePromoteDelay: a delay cannot be negative.
+func TestNegativeUpdatePromoteDelay(t *testing.T) {
+	if _, err := Open(Options{UpdatePromoteDelay: -time.Second}); err == nil || !strings.Contains(err.Error(), "update promote delay") {
+		t.Fatalf("Open with a negative delay: %v, want an error", err)
+	}
+}
+
 // TestUpdateResponseHasFreshUpdatedAt is the regression for the audit stale
 // updated_at finding: the update response carries the bumped timestamp.
 func TestUpdateResponseHasFreshUpdatedAt(t *testing.T) {

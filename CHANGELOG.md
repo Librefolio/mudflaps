@@ -112,6 +112,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the image of the volume's last machine, or `MUDFLAPS_DOCKER_HELPER_IMAGE`
   (never pulled). The data goes when the snapshot expires, with its app, and
   with the namespace's data dir.
+- Asynchronous machine updates: with `-update-promote-delay`
+  (`MUDFLAPS_UPDATE_PROMOTE_DELAY`, a Go duration) an update takes effect that
+  long after it is accepted, as on Fly. The response carries the new version,
+  `created`; until the delay ends reads show the old version and config,
+  `replacing`, a `wait` for the old version ends with `409` when the new one
+  takes over, and a `wait` for the new one waits for it. An update that would
+  mount a volume another machine holds is still refused at once. Unset or
+  `0`, an update swaps the version within the request, as before.
 - Docker backend: `-docker-shared-containers` (`MUDFLAPS_DOCKER_SHARED_CONTAINERS`,
   `name[:alias],…`) attaches containers mudflaps does not manage — a mail
   server of the same Compose project, say — to every app's network as it is

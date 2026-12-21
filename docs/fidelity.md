@@ -198,6 +198,16 @@ synchronously, so the update response already carries the new identity (only the
 boot to `started` is async). The prior version is marked `replaced`, and mudflaps
 keeps the instance-ID history internally.
 
+On Fly the update itself is asynchronous: its response already carries the new
+version, `created`, but for a few seconds the machine still reads with the old
+version and config, `replacing`. mudflaps does the same with
+`-update-promote-delay` (`MUDFLAPS_UPDATE_PROMOTE_DELAY`; about 3 s measured on
+Fly). Until the delay ends a `wait` for the new version waits, one for the old
+version ends with `409` when the new version takes over, `current_version` may
+name either version, and a second update replaces the pending one. The new
+config's mounts are checked when the update arrives. Unset or `0`, the version
+churns within the request as described above.
+
 Every machine read carries `version`, the same value as `instance_id` (which
 the spec deprecates). An update whose `current_version` is no longer the
 machine's version is rejected with `409` and changes nothing, as the spec

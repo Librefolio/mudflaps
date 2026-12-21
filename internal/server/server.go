@@ -108,6 +108,11 @@ type Options struct {
 	Logger   *slog.Logger
 	Delays   machine.Delays
 	LeaseTTL time.Duration
+	// UpdatePromoteDelay makes a machine update asynchronous, as on Fly: for
+	// this long the machine keeps its version and config and reads replacing,
+	// then the new version takes over and is replaced as usual. Zero (the
+	// default) swaps the version within the update request.
+	UpdatePromoteDelay time.Duration
 	// Backend names what realizes machines, volumes and apps (see
 	// BackendNames); empty selects backend.Memory. Delays only applies to the
 	// memory backend, Docker only to the docker backend.
@@ -133,6 +138,8 @@ type Server struct {
 	backendName string
 	proxy       *proxy.Proxy
 	leaseTTL    time.Duration
+	// updatePromoteDelay is Options.UpdatePromoteDelay.
+	updatePromoteDelay time.Duration
 	// certIssueDelay is Options.CertificateIssueDelay: nil never issues.
 	certIssueDelay *time.Duration
 	mux            *http.ServeMux
@@ -151,6 +158,9 @@ func BackendNames() []string { return slices.Clone(backendNames) }
 // It fails if opts.Backend names no known backend.
 func Open(opts Options) (*Server, error) {
 	opts = withDefaults(opts)
+	if opts.UpdatePromoteDelay < 0 {
+		return nil, fmt.Errorf("negative update promote delay %s", opts.UpdatePromoteDelay)
+	}
 	if d := opts.CertificateIssueDelay; d != nil && *d < 0 {
 		return nil, fmt.Errorf("negative certificate issue delay %s", *d)
 	}
@@ -271,6 +281,8 @@ func newServer(opts Options, st *store.Store, be backend.Backend) *Server {
 		backend:     be,
 		backendName: opts.Backend,
 		leaseTTL:    opts.LeaseTTL,
+
+		updatePromoteDelay: opts.UpdatePromoteDelay,
 
 		certIssueDelay: opts.CertificateIssueDelay,
 	}
@@ -656,46 +668,45 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	if s.rejectFutureSecrets(w, app, req.MinSecretsVersion) {
 		return
 	}
-	// Version churn is synchronous, matching flaps: minting the new version and
-	// marking the previous one replaced is part of the update response, not a
-	// later async step. Only the replacement (replacing -> started, or stopped
-	// with skip_launch) is deferred to the backend, so a client can immediately
-	// GET .../wait?instance_id=<new>&state=started.
+	// By default version churn is synchronous, matching flaps: minting the new
+	// version and marking the previous one replaced is part of the update
+	// response, and only the replacement (replacing -> started, or stopped) is
+	// deferred to the backend, so a client can immediately GET
+	// .../wait?instance_id=<new>&state=started. With an UpdatePromoteDelay the
+	// update is asynchronous, as on Fly: the response carries the new version,
+	// created, while the machine keeps the old one, replacing, until
+	// promoteUpdate swaps them.
 	newInstance := id.Instance()
-	launch := !req.SkipLaunch
+	now := s.clk.Now().UTC().Format(time.RFC3339Nano)
+	launch, deferred := false, false
 	updated, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
 		if err := checkHost("machine", m.HostStatus); err != nil {
 			return err
 		}
-		if req.CurrentVersion != "" && req.CurrentVersion != m.InstanceID {
+		// While an update waits to be promoted, its version counts as the
+		// machine's too.
+		if req.CurrentVersion != "" && req.CurrentVersion != m.InstanceID &&
+			(m.Pending == nil || req.CurrentVersion != m.Pending.InstanceID) {
 			return errVersionMismatch
 		}
-		if req.Config != nil {
-			m.Config = req.Config
+		from := m.State
+		if m.Pending != nil {
+			from = m.Pending.From
 		}
-		if req.Name != "" {
-			m.Name = req.Name
-		}
-		m.MinSecretsVersion, m.SkipSecrets = req.MinSecretsVersion, req.SkipSecrets
 		state := flaps.StateReplacing
-		if req.SkipLaunch && m.State == flaps.StateCreated {
+		if req.SkipLaunch && from == flaps.StateCreated {
 			state = flaps.StateCreated
 		}
-		if restsAfterUpdate[m.State] {
-			launch = false
+		launch = !req.SkipLaunch && !restsAfterUpdate[from]
+		if s.updatePromoteDelay > 0 && state == flaps.StateReplacing {
+			m.Pending = &flaps.PendingUpdate{InstanceID: newInstance, Request: req, From: from}
+			m.State = flaps.StateReplacing
+			m.UpdatedAt = now
+			deferred = true
+			return nil
 		}
-		if n := len(m.Versions); n > 0 {
-			m.Versions[n-1].State = flaps.StateReplaced
-		}
-		m.InstanceID = newInstance
-		m.State = state
-		m.Versions = append(m.Versions, flaps.MachineVersion{
-			InstanceID: newInstance,
-			State:      state,
-		})
-		// Set UpdatedAt in the same mutation so the response reflects it (not a
-		// later touch that the returned snapshot would miss).
-		m.UpdatedAt = s.clk.Now().UTC().Format(time.RFC3339Nano)
+		m.Pending = nil
+		applyVersion(m, req, newInstance, state, now)
 		return nil
 	})
 	if errors.Is(err, errVersionMismatch) {
@@ -705,10 +716,91 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	if s.handleHostDown(w, err) || s.handleVolumeHeld(w, err) || s.handleLookupError(w, err) {
 		return
 	}
+	if deferred {
+		s.clk.AfterFunc(s.updatePromoteDelay, func() { s.promoteUpdate(app, mID, newInstance) })
+		writeJSON(w, http.StatusOK, pendingVersion(updated))
+		return
+	}
 	if updated.State == flaps.StateReplacing {
 		s.backend.Update(app, mID, launch)
 	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// applyVersion makes req the machine's version: its config, name and secrets
+// settings, the new instance_id and state, with the previous version marked
+// replaced. UpdatedAt is set in the same mutation, so the response reflects it
+// (not a later touch that the returned snapshot would miss).
+func applyVersion(m *flaps.Machine, req flaps.CreateMachineRequest, instance string, state flaps.MachineState, now string) {
+	if req.Config != nil {
+		m.Config = req.Config
+	}
+	if req.Name != "" {
+		m.Name = req.Name
+	}
+	m.MinSecretsVersion, m.SkipSecrets = req.MinSecretsVersion, req.SkipSecrets
+	if n := len(m.Versions); n > 0 {
+		m.Versions[n-1].State = flaps.StateReplaced
+	}
+	m.InstanceID = instance
+	m.State = state
+	m.Versions = append(m.Versions, flaps.MachineVersion{
+		InstanceID: instance,
+		State:      state,
+	})
+	m.UpdatedAt = now
+}
+
+// pendingVersion is what Fly answers to an update it has not promoted yet: the
+// new version, created, while reads still show the old one.
+func pendingVersion(m flaps.Machine) flaps.Machine {
+	p := m.Pending
+	m.InstanceID, m.State = p.InstanceID, flaps.StateCreated
+	if p.Request.Config != nil {
+		m.Config = p.Request.Config
+	}
+	if p.Request.Name != "" {
+		m.Name = p.Request.Name
+	}
+	return m
+}
+
+// errStalePromotion marks a promotion whose update is no longer pending: a
+// later update replaced it, or the machine is being destroyed.
+var errStalePromotion = errors.New("the update is no longer pending")
+
+// promoteUpdate ends an update's promote delay: its version becomes the
+// machine's, as a synchronous update would have made it, and the backend
+// replaces the machine. A machine that is gone, being destroyed, or whose
+// update a later one replaced is left alone. If the new version cannot take
+// over (another machine has taken a volume it mounts meanwhile), the machine
+// keeps its version and goes back to the state it had.
+func (s *Server) promoteUpdate(app, mID, instance string) {
+	launch := false
+	_, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
+		p := m.Pending
+		if p == nil || p.InstanceID != instance || m.State == flaps.StateDestroying {
+			return errStalePromotion
+		}
+		m.Pending = nil
+		launch = !p.Request.SkipLaunch && !restsAfterUpdate[p.From]
+		applyVersion(m, p.Request, p.InstanceID, flaps.StateReplacing, s.clk.Now().UTC().Format(time.RFC3339Nano))
+		return nil
+	})
+	if err == nil {
+		s.backend.Update(app, mID, launch)
+		return
+	}
+	s.log.Debug("update promotion skipped", "app", app, "machine", mID, "err", err)
+	if errors.Is(err, errStalePromotion) {
+		return
+	}
+	_, _ = s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
+		if m.Pending != nil && m.Pending.InstanceID == instance {
+			m.State, m.Pending = m.Pending.From, nil
+		}
+		return nil
+	})
 }
 
 // restsAfterUpdate are the states from which an update does not boot the new

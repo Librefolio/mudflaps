@@ -41,6 +41,8 @@ func run() error {
 	addr := flag.String("addr", envOr("MUDFLAPS_ADDR", defaultAddr), "address to listen on (host:port)")
 	backendName := flag.String("backend", envOr("MUDFLAPS_BACKEND", backend.Memory),
 		"machine backend: "+strings.Join(server.BackendNames(), ", "))
+	updatePromoteDelay := flag.Duration("update-promote-delay", envDuration("MUDFLAPS_UPDATE_PROMOTE_DELAY", 0),
+		"a machine update takes effect this long after it is accepted, as on Fly (0: within the request)")
 	dockerDefaults := docker.DefaultConfig()
 	dockerHost := flag.String("docker-host", envOr("MUDFLAPS_DOCKER_HOST", dockerDefaults.Host),
 		"docker backend: Docker Engine endpoint (unix://, tcp:// or http://)")
@@ -109,6 +111,9 @@ func run() error {
 		Version: version,
 		Logger:  logger,
 		Backend: *backendName,
+
+		UpdatePromoteDelay: *updatePromoteDelay,
+
 		Docker: docker.Config{
 			Host:      *dockerHost,
 			Prefix:    *dockerPrefix,
