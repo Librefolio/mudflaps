@@ -139,8 +139,10 @@ func (b *Backend) Create(app, machineID string) {
 	})
 }
 
-// Start boots a stopped machine (creating its container if it has none, as
-// after skip_launch) or resumes a suspended one.
+// Start resumes a suspended machine, keeping its root filesystem, and boots
+// any other on a new container: as on Fly, a machine started again after a
+// stop (or an exit) gets a fresh root filesystem, while its volumes keep their
+// data. A machine with no container (after skip_launch) gets its first one.
 func (b *Backend) Start(app, machineID string) {
 	b.enqueue(app, machineID, "start", func(ctx context.Context) error {
 		in, err := b.inspectMachine(ctx, app, machineID)
@@ -155,11 +157,13 @@ func (b *Backend) Start(app, machineID string) {
 				b.settleFromContainer(ctx, app, machineID, flaps.EventStart)
 				return err
 			}
+		case in.State.Running:
 		default:
-			if err := b.client.StartContainer(ctx, in.ID); err != nil {
-				b.settle(app, machineID, flaps.StateFailed, flaps.EventStart)
+			if err := b.removeContainer(ctx, in.ID); err != nil {
+				b.settleFromContainer(ctx, app, machineID, flaps.EventStart)
 				return err
 			}
+			return b.boot(ctx, app, machineID, flaps.EventStart)
 		}
 		b.settle(app, machineID, flaps.StateStarted, flaps.EventStart)
 		return nil

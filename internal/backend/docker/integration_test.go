@@ -83,7 +83,8 @@ func randomHex(n int) string {
 // buildImage compiles testdata/machine for linux/amd64 and builds it into a
 // FROM scratch image that runs as 1000:1000 (a non-root process, with /data
 // its own so a fresh volume mounted there is writable) in WORKDIR /data, so
-// a test sees that exec does not start there.
+// a test sees that exec does not start there. /scratch, also its own, is a
+// writable directory of the root filesystem.
 func buildImage(ctx context.Context, c *Client) error {
 	ctxTar, err := machineImageContext(ctx, "./testdata/machine")
 	if err != nil {
@@ -112,7 +113,7 @@ func machineImageContext(ctx context.Context, dir string) (io.Reader, error) {
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	dockerfile := "FROM scratch\nCOPY machine /machine\nCOPY --chown=1000:1000 data /data\nUSER 1000:1000\nWORKDIR /data\nENTRYPOINT [\"/machine\"]\n"
+	dockerfile := "FROM scratch\nCOPY machine /machine\nCOPY --chown=1000:1000 data /data\nCOPY --chown=1000:1000 data /scratch\nUSER 1000:1000\nWORKDIR /data\nENTRYPOINT [\"/machine\"]\n"
 	if err := tw.WriteHeader(&tar.Header{Name: "data/", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
 		return nil, err
 	}
@@ -254,13 +255,24 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 		t.Fatalf("Signal: %v", err)
 	}
 
+	// As on Fly, a stop and a start give a fresh root filesystem; the volume
+	// keeps its data.
+	execOK(t, b, "m1", "/machine", "write", "/scratch/marker", "rootfs")
 	setState(t, st, "m1", flaps.StateStopping)
 	b.Stop("demo", "m1")
 	waitState(t, st, "m1", flaps.StateStopped)
 	setState(t, st, "m1", flaps.StateStarting)
 	b.Start("demo", "m1")
 	waitState(t, st, "m1", flaps.StateStarted)
+	if got := execOK(t, b, "m1", "/machine", "cat", "/scratch/marker"); got.ExitCode == 0 {
+		t.Fatalf("root filesystem file after stop and start = %q, want it gone", got.Stdout)
+	}
+	if got := execOK(t, b, "m1", "/machine", "cat", "/data/kept"); got.Stdout != "persisted" {
+		t.Fatalf("volume data after stop and start = %q", got.Stdout)
+	}
 
+	// A suspend and a resume keep it.
+	execOK(t, b, "m1", "/machine", "write", "/scratch/marker", "rootfs")
 	setState(t, st, "m1", flaps.StateSuspending)
 	b.Suspend("demo", "m1")
 	waitState(t, st, "m1", flaps.StateSuspended)
@@ -270,6 +282,9 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	setState(t, st, "m1", flaps.StateStarting)
 	b.Start("demo", "m1")
 	waitState(t, st, "m1", flaps.StateStarted)
+	if got := execOK(t, b, "m1", "/machine", "cat", "/scratch/marker"); got.Stdout != "rootfs" {
+		t.Fatalf("root filesystem file after suspend and resume = %q, want it kept", got.Stdout)
+	}
 
 	setState(t, st, "m1", flaps.StateRestarting)
 	b.Restart("demo", "m1")

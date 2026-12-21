@@ -201,9 +201,18 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("after stop = %+v", c)
 	}
 
+	// A start after a stop boots a new container: a fresh root filesystem,
+	// as on Fly.
+	stoppedID := fd.container("mf-demo-m1").ID
 	setState(t, st, "m1", flaps.StateStarting)
 	b.Start("demo", "m1")
 	waitState(t, st, "m1", flaps.StateStarted)
+	if c := fd.container("mf-demo-m1"); c.ID == stoppedID || !c.State.Running {
+		t.Fatalf("start after stop: container %+v, want a new one running (old %s)", c, stoppedID)
+	}
+	if fd.container(stoppedID) != nil {
+		t.Fatal("start after stop left the old container")
+	}
 
 	setState(t, st, "m1", flaps.StateSuspending)
 	b.Suspend("demo", "m1")
@@ -211,11 +220,12 @@ func TestLifecycle(t *testing.T) {
 	if !fd.container("mf-demo-m1").State.Paused {
 		t.Fatal("suspend did not pause the container")
 	}
+	suspendedID := fd.container("mf-demo-m1").ID
 	setState(t, st, "m1", flaps.StateStarting)
 	b.Start("demo", "m1")
 	waitState(t, st, "m1", flaps.StateStarted)
-	if c := fd.container("mf-demo-m1"); c.State.Paused || !c.State.Running {
-		t.Fatal("start did not resume the suspended container")
+	if c := fd.container("mf-demo-m1"); c.ID != suspendedID || c.State.Paused || !c.State.Running {
+		t.Fatal("start did not resume the suspended container in place")
 	}
 
 	setState(t, st, "m1", flaps.StateRestarting)
