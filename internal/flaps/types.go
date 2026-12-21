@@ -559,6 +559,8 @@ type VolumeSnapshot struct {
 	CreatedAt     string `json:"created_at"`
 	Status        string `json:"status"`
 	RetentionDays *int   `json:"retention_days"`
+	// State is always null in Fly's list; the phase is in Status.
+	State *string `json:"state"`
 }
 
 // CreateVolumeSnapshotResponse is what Fly answers to POST

@@ -195,11 +195,12 @@ func (s *Server) extendVolume(w http.ResponseWriter, r *http.Request) {
 // listVolumeSnapshots handles GET .../volumes/{vol}/snapshots: the volume's
 // snapshots that have not expired, oldest first.
 func (s *Server) listVolumeSnapshots(w http.ResponseWriter, r *http.Request) {
-	snaps, err := s.store.ListSnapshots(r.PathValue("app"), r.PathValue("vol"), s.clk.Now())
+	now := s.clk.Now()
+	snaps, err := s.store.ListSnapshots(r.PathValue("app"), r.PathValue("vol"), now)
 	if s.handleVolumeLookup(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, snaps)
+	writeJSON(w, http.StatusOK, s.snapshotPhases(snaps, now))
 }
 
 // createVolumeSnapshot handles POST .../volumes/{vol}/snapshots: take a

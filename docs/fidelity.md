@@ -335,6 +335,17 @@ of a snapshot just started even though mudflaps has already taken it: on Fly
 the snapshot is `created` some 40 seconds later, here at once. Its numeric
 `id`, `app_id` and `volume_id` are mudflaps' own.
 
+On Fly the list shows the snapshot at once, `waiting` and then `running`, with
+`created_at` `0001-01-01T00:00:00Z`, `size` 0 and `retention_days` `null`. At
+35–39 s a second row with the same `id` appears, `created`, with its size and
+a `created_at` about halfway through; some 4 s later the `running` row is
+gone. Listed snapshots carry `state: null`; the phase is in `status`. With
+`-snapshot-delay` (`MUDFLAPS_SNAPSHOT_DELAY`, a Go duration) mudflaps lists
+these phases, scaled to the delay: `waiting` for a fifth of it, `running`
+until it ends, both rows for an eighth more, and a `created_at` at its half.
+The data are still taken at the request, so a restore from the snapshot works
+before it is listed `created`; whether Fly allows that has not been measured.
+
 A volume has no filesystem until a machine first starts with it attached, and
 Fly refuses to snapshot it before that: a volume attached to a machine that
 has never started on it (created with `skip_launch`) answers `400` with

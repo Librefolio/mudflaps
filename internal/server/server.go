@@ -126,6 +126,11 @@ type Options struct {
 	// Proxy turns on mudflaps' Fly Proxy when Proxy.Addr is set; it needs a
 	// backend that runs machines (docker).
 	Proxy proxy.Config
+	// SnapshotDelay shows a volume snapshot as Fly's list does while it is
+	// taken: waiting, then running, and created only this long after the
+	// request (see snapshotPhases). Zero (the default) lists it created at
+	// once. The data are taken at once either way.
+	SnapshotDelay time.Duration
 	// CertificateIssueDelay, when set, issues every ACME certificate that long
 	// after it was requested (zero: at once), as if its DNS had validated.
 	// Unset, certificates stay pending: nothing validates DNS here.
@@ -155,6 +160,7 @@ type Server struct {
 	updatePromoteDelay time.Duration
 	// certIssueDelay is Options.CertificateIssueDelay: nil never issues.
 	certIssueDelay *time.Duration
+	snapshotDelay  time.Duration // Options.SnapshotDelay
 	mux            *http.ServeMux
 	// createdSettleDelay is Options.CreatedSettleDelay: nil never settles.
 	createdSettleDelay *time.Duration
@@ -183,6 +189,9 @@ func Open(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("negative created settle delay %s", *d)
 	}
 	st := store.New()
+	if opts.SnapshotDelay < 0 {
+		return nil, fmt.Errorf("negative snapshot delay %s", opts.SnapshotDelay)
+	}
 	var be backend.Backend
 	switch opts.Backend {
 	case backend.Memory:
@@ -311,6 +320,7 @@ func newServer(opts Options, st *store.Store, be backend.Backend) *Server {
 	}
 	s.volumeDestroyDelay = opts.VolumeDestroyDelay
 	s.routes()
+	s.snapshotDelay = opts.SnapshotDelay
 	return s
 }
 

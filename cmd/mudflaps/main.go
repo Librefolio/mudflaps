@@ -68,6 +68,8 @@ func run() error {
 		"docker backend: containers that join every app's network, as name[:alias],… (say, a mail server for the machines)")
 	dockerLabels := flag.String("docker-labels", os.Getenv("MUDFLAPS_DOCKER_LABELS"),
 		"docker backend: extra labels on every container, network and volume, as key=value,…")
+	snapshotDelay := flag.Duration("snapshot-delay", envDuration("MUDFLAPS_SNAPSHOT_DELAY", 0),
+		"a volume snapshot is listed waiting, then running, and created this long after it is requested, as on Fly (0: created at once)")
 	dataDir := flag.String("data-dir", os.Getenv("MUDFLAPS_DATA_DIR"),
 		"docker backend: directory for mudflaps' files — /.fly/api sockets, snapshots (in a container: where MUDFLAPS_DATA_VOLUME is mounted)")
 	dataVolume := flag.String("data-volume", os.Getenv("MUDFLAPS_DATA_VOLUME"),
@@ -120,6 +122,8 @@ func run() error {
 		settleDelay = &d
 	}
 	srv, err := server.Open(server.Options{
+		SnapshotDelay: *snapshotDelay,
+
 		Version: version,
 		Logger:  logger,
 		Backend: *backendName,

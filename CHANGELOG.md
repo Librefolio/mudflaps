@@ -35,6 +35,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and take snapshots, which expire after the volume's `snapshot_retention`
   days on the injected clock; `snapshot_id` at volume creation restores from
   one.
+- Snapshot timing as on Fly: with `-snapshot-delay`
+  (`MUDFLAPS_SNAPSHOT_DELAY`, a Go duration) the list shows a new snapshot
+  `waiting`, then `running` (with `created_at` zero, `size` 0 and no
+  `retention_days`), and `created` only that long after the request, after a
+  short while in which both rows, `running` and `created`, share its `id`.
+  The data are still taken at once. Unset or `0`, it is listed `created` at
+  once, as before. Listed snapshots carry Fly's `state: null`.
 - `host_status` on machines and volumes (`ok` from creation), with control
   routes to inject `unknown` or `unreachable`:
   `PUT /_mudflaps/apps/{app}/machines/{id}/host_status` and
