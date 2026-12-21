@@ -194,12 +194,17 @@ func TestExtendVolume(t *testing.T) {
 	extend(40, true, "while the machine is stopped")
 }
 
-func (h *harness) snapshot(app, volID string) {
+// snapshot takes a snapshot of a volume and returns the backup record the
+// answer carries.
+func (h *harness) snapshot(app, volID string) flaps.VolumeBackup {
 	h.t.Helper()
 	code, body := h.do(http.MethodPost, "/v1/apps/"+app+"/volumes/"+volID+"/snapshots", nil, nil)
-	if code != http.StatusOK || len(body) != 0 {
-		h.t.Fatalf("create snapshot = %d %q, want 200 with no body", code, body)
+	if code != http.StatusOK {
+		h.t.Fatalf("create snapshot = %d %s, want 200", code, body)
 	}
+	var res flaps.CreateVolumeSnapshotResponse
+	h.mustJSON(body, &res)
+	return res.Msg.Backup
 }
 
 func (h *harness) snapshots(app, volID string) []flaps.VolumeSnapshot {
@@ -226,7 +231,14 @@ func TestVolumeSnapshots(t *testing.T) {
 	if got := h.snapshots("demo", short.ID); len(got) != 0 {
 		t.Fatalf("new volume has snapshots: %+v", got)
 	}
-	h.snapshot("demo", short.ID)
+	// As on Fly, the answer is the backup record of the snapshot just
+	// started; its graph_id is the snapshot's ID.
+	backup := h.snapshot("demo", short.ID)
+	if listed := h.snapshots("demo", short.ID); len(listed) != 1 || backup.GraphID != listed[0].ID ||
+		backup.State != "prepare" || backup.Type != "BACKUP_TYPE_ON_DEMAND" || backup.ID == "" || backup.AppID == "" ||
+		backup.VolumeID == "" || backup.CreatedAt != listed[0].CreatedAt || backup.FinishedAt != nil || backup.SizeBytes != "0" {
+		t.Fatalf("snapshot answer = %+v, want the backup record of %+v", backup, listed)
+	}
 	h.clk.Advance(time.Hour)
 	h.snapshot("demo", short.ID)
 	h.snapshot("demo", long.ID)

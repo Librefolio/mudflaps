@@ -548,6 +548,38 @@ type VolumeSnapshot struct {
 	RetentionDays *int   `json:"retention_days"`
 }
 
+// CreateVolumeSnapshotResponse is what Fly answers to POST
+// .../volumes/{vol}/snapshots, a body the spec does not document and fly-go
+// ignores: the backup record of the snapshot it starts. graph_id is the
+// snapshot's ID, the one GET .../snapshots lists.
+type CreateVolumeSnapshotResponse struct {
+	Msg VolumeBackupMsg `json:"Msg"`
+}
+
+// VolumeBackupMsg wraps the backup record of CreateVolumeSnapshotResponse.
+type VolumeBackupMsg struct {
+	Backup VolumeBackup `json:"backup"`
+}
+
+// VolumeBackup is the backup record of a snapshot being taken. Its numbers are
+// strings, as Fly sends them.
+type VolumeBackup struct {
+	ID              string  `json:"id"`
+	AppID           string  `json:"app_id"`
+	VolumeID        string  `json:"volume_id"`
+	State           string  `json:"state"`
+	Type            string  `json:"type"`
+	Message         string  `json:"message"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
+	FinishedAt      *string `json:"finished_at"`
+	GraphID         string  `json:"graph_id"`
+	SizeBytes       string  `json:"size_bytes"`
+	RetentionDays   string  `json:"retention_days"`
+	Digest          string  `json:"digest"`
+	VolumeSizeBytes string  `json:"volume_size_bytes"`
+}
+
 // ExtendVolumeRequest is the body of PUT .../volumes/{vol}/extend.
 type ExtendVolumeRequest struct {
 	SizeGb int `json:"size_gb"`

@@ -3,7 +3,9 @@ package server
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/intentius/mudflaps/internal/backend"
@@ -193,7 +195,8 @@ func (s *Server) listVolumeSnapshots(w http.ResponseWriter, r *http.Request) {
 
 // createVolumeSnapshot handles POST .../volumes/{vol}/snapshots: take a
 // snapshot now, kept for the volume's snapshot_retention days. It answers 200
-// with no body, as the spec does. A backend.Snapshotter copies the data and
+// with the backup record Fly sends (the spec documents no body), whose
+// graph_id is the snapshot's ID. A backend.Snapshotter copies the data and
 // gives the size and digest; otherwise the snapshot is a record only.
 //
 // A volume attached to a machine that has never started on it has no
@@ -232,7 +235,35 @@ func (s *Server) createVolumeSnapshot(w http.ResponseWriter, r *http.Request) {
 	if s.handleVolumeLookup(w, err) {
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	a, err := s.store.GetApp(app)
+	if err != nil {
+		s.writeError(w, http.StatusNotFound, "app not found")
+		return
+	}
+	// As on Fly, the record is that of a backup just started ("prepare",
+	// sizes still 0), even though mudflaps has already taken it. Its numeric
+	// IDs are mudflaps' own.
+	writeJSON(w, http.StatusOK, flaps.CreateVolumeSnapshotResponse{Msg: flaps.VolumeBackupMsg{Backup: flaps.VolumeBackup{
+		ID:              numericID(snap.ID),
+		AppID:           strconv.FormatInt(a.InternalNumericID, 10),
+		VolumeID:        numericID(v.ID),
+		State:           "prepare",
+		Type:            "BACKUP_TYPE_ON_DEMAND",
+		CreatedAt:       snap.CreatedAt,
+		UpdatedAt:       snap.CreatedAt,
+		GraphID:         snap.ID,
+		SizeBytes:       "0",
+		RetentionDays:   "0",
+		VolumeSizeBytes: "0",
+	}}})
+}
+
+// numericID gives an ID a stable decimal number, for the records where Fly
+// shows its internal numeric IDs.
+func numericID(s string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return strconv.FormatUint(h.Sum64()>>1, 10)
 }
 
 // errVolumeNotLarger rejects an extend that would not grow the volume.

@@ -250,8 +250,8 @@ of the app uses, and `require_unique_zone: false` takes the first zone. Zones
 never run out, so the capacity errors real placement can hit are not modeled.
 Values are not range-checked.
 
-Snapshots: `POST .../volumes/{vol}/snapshots` takes one now (`200`, no body)
-and `GET` lists the volume's snapshots oldest first, each with
+Snapshots: `POST .../volumes/{vol}/snapshots` takes one now and `GET` lists
+the volume's snapshots oldest first, each with
 `retention_days` from the volume's `snapshot_retention`. A snapshot expires
 that many days after it was taken, on the injected clock, and disappears from
 the list. `snapshot_id` at volume creation restores from a live snapshot of
@@ -262,6 +262,15 @@ the [docker backend](docker-backend.md#volume-snapshots) copies the volume's
 files, reports their real `size` and digest, and restores them byte for byte.
 `volume_size` is taken to be in GB. `auto_backup_enabled` does not take daily
 snapshots.
+
+The spec documents no body for the `POST`, and fly-go ignores it; Fly answers
+`200` with the backup record of the snapshot it starts, and so does mudflaps:
+`{"Msg": {"backup": {...}}}`, whose `graph_id` is the snapshot's ID (the one
+the list shows), with `state: "prepare"`, `type: "BACKUP_TYPE_ON_DEMAND"`,
+`finished_at: null` and its sizes, as strings, still `"0"`. The record is that
+of a snapshot just started even though mudflaps has already taken it: on Fly
+the snapshot is `created` some 40 seconds later, here at once. Its numeric
+`id`, `app_id` and `volume_id` are mudflaps' own.
 
 A volume has no filesystem until a machine first starts with it attached, and
 Fly refuses to snapshot it before that: a volume attached to a machine that

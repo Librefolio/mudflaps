@@ -191,6 +191,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   anything, as the spec describes (it answered `412` without `force`).
 - Secret values are now kept in memory (never returned by a read, never
   written to disk), so a backend that runs workloads can inject them.
+- `POST /v1/apps/{app}/volumes/{vol}/snapshots` answered with no body, as the
+  spec documents. Fly answers with the backup record of the snapshot it
+  starts, and mudflaps now does too: `{"Msg": {"backup": {...}}}`, the
+  snapshot's ID in `graph_id`, `state: "prepare"`. fly-go ignores the body.
 
 ### Fixed
 
