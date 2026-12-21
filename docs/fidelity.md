@@ -49,7 +49,11 @@ The states the emulator actually enters fall into three groups:
 A `skip_launch` create rests directly at `created` rather than booting. An
 update with `skip_launch` records the new version without booting it: the
 machine is replaced and rests in `stopped`, or stays `created` if it never
-booted. A destroyed machine is removed, so a subsequent operation returns
+booted. Without `skip_launch` the new version boots only if the machine was
+running, as on Fly: from `created`, `stopped` or `suspended` the machine is
+replaced and rests in `stopped`, with the new version, until a start boots it.
+From the other states it boots as before (Fly's behavior there has not been
+measured). A destroyed machine is removed, so a subsequent operation returns
 `404` rather than resurrecting it.
 
 A restart is accepted only from `started` or `stopped`, as on Fly; from any

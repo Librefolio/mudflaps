@@ -400,6 +400,50 @@ func TestUpdateWithSkipLaunch(t *testing.T) {
 	}
 }
 
+// TestUpdateBootsOnlyARunningMachine: as on Fly, an update without skip_launch
+// boots the new version only if the machine was started. One that is created,
+// stopped or suspended is replaced and rests in stopped with the new version,
+// and a start boots it.
+func TestUpdateBootsOnlyARunningMachine(t *testing.T) {
+	for _, tc := range []struct {
+		from, want flaps.MachineState
+	}{
+		{flaps.StateStarted, flaps.StateStarted},
+		{flaps.StateStopped, flaps.StateStopped},
+		{flaps.StateSuspended, flaps.StateStopped},
+		{flaps.StateCreated, flaps.StateStopped},
+	} {
+		t.Run(string(tc.from), func(t *testing.T) {
+			h := newHarness(t)
+			m := h.createStartedMachine("demo")
+			switch tc.from {
+			case flaps.StateStopped:
+				h.settle("demo", m.ID, "stop", flaps.StateStopped)
+			case flaps.StateSuspended:
+				h.settle("demo", m.ID, "suspend", flaps.StateSuspended)
+			case flaps.StateCreated:
+				m = h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+			}
+			code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID,
+				flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:2"}}, nil)
+			if code != http.StatusOK {
+				t.Fatalf("update = %d %s", code, body)
+			}
+			var resp flaps.Machine
+			h.mustJSON(body, &resp)
+			h.clk.Advance(time.Hour)
+			got := h.getMachine("demo", m.ID)
+			if got.State != tc.want || got.InstanceID != resp.InstanceID || got.Config.Image != "nginx:2" {
+				t.Fatalf("after the update: state %q instance %q image %q, want %q, %q, nginx:2",
+					got.State, got.InstanceID, got.Config.Image, tc.want, resp.InstanceID)
+			}
+			if tc.want == flaps.StateStopped {
+				h.settle("demo", m.ID, "start", flaps.StateStarted)
+			}
+		})
+	}
+}
+
 // TestAcquireLeaseConflictReturnsHeldLease asserts that a second acquire on a
 // held lease returns a MachineLease envelope (status/code/message + holder), not
 // a plain error — and that the holder's nonce is never leaked.

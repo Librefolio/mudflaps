@@ -638,7 +638,9 @@ var errVersionMismatch = errors.New("current_version does not match the machine'
 // churn). A current_version that is no longer the machine's rejects it with
 // 409, changing nothing. With skip_launch the new version is not booted: a
 // machine that never booted stays created, with nothing to replace, and any
-// other is replaced and rests in stopped.
+// other is replaced and rests in stopped. Without it, as on Fly, the new
+// version boots only if the machine was running: one that is created,
+// stopped or suspended is replaced and rests in stopped.
 func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	if s.rejectIfLeased(w, r, app, mID) {
@@ -660,6 +662,7 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	// with skip_launch) is deferred to the backend, so a client can immediately
 	// GET .../wait?instance_id=<new>&state=started.
 	newInstance := id.Instance()
+	launch := !req.SkipLaunch
 	updated, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
 		if err := checkHost("machine", m.HostStatus); err != nil {
 			return err
@@ -677,6 +680,9 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 		state := flaps.StateReplacing
 		if req.SkipLaunch && m.State == flaps.StateCreated {
 			state = flaps.StateCreated
+		}
+		if restsAfterUpdate[m.State] {
+			launch = false
 		}
 		if n := len(m.Versions); n > 0 {
 			m.Versions[n-1].State = flaps.StateReplaced
@@ -700,9 +706,18 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if updated.State == flaps.StateReplacing {
-		s.backend.Update(app, mID, !req.SkipLaunch)
+		s.backend.Update(app, mID, launch)
 	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// restsAfterUpdate are the states from which an update does not boot the new
+// version even without skip_launch: on Fly it rests in stopped, and a start
+// boots it. From any other state the new version boots.
+var restsAfterUpdate = map[flaps.MachineState]bool{
+	flaps.StateCreated:   true,
+	flaps.StateStopped:   true,
+	flaps.StateSuspended: true,
 }
 
 // destroyableWithoutForce are the states a machine can be destroyed from

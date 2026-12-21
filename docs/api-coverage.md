@@ -19,7 +19,7 @@ rather than a misleading success.
 | POST | `/v1/apps/{app}/machines` | Create a machine; starts the lifecycle (`skip_launch` rests at `created`). |
 | GET | `/v1/apps/{app}/machines` | List machines (pages with `limit`; cursor in `fly-next-cursor`). |
 | GET | `/v1/apps/{app}/machines/{id}` | Get a machine. |
-| POST | `/v1/apps/{app}/machines/{id}` | Update a machine; churns `instance_id` (`skip_launch` rests at `stopped`). |
+| POST | `/v1/apps/{app}/machines/{id}` | Update a machine; churns `instance_id` and boots the new version only if the machine was running (otherwise, or with `skip_launch`, it rests at `stopped`). |
 | DELETE | `/v1/apps/{app}/machines/{id}` | Destroy a machine (reaped once settled); `412` unless stopped, suspended or failed, or `?force=true`. |
 | POST | `/v1/apps/{app}/machines/{id}/start` | Start a stopped or suspended machine. |
 | POST | `/v1/apps/{app}/machines/{id}/stop` | Stop a machine (accepts a `StopMachineInput` body). |

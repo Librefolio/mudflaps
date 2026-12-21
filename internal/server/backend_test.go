@@ -224,6 +224,7 @@ func TestServerDrivesBackend(t *testing.T) {
 	lifecycle(http.MethodPost, base+"/start", nil)
 	lifecycle(http.MethodPost, base+"/restart", nil)
 	lifecycle(http.MethodPost, base+"/suspend", nil)
+	lifecycle(http.MethodPost, base+"/start", nil) // an update boots only a running machine
 	lifecycle(http.MethodPost, base, flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:2"}})
 	mustStatus(http.StatusOK, http.MethodPost, base+"/signal", flaps.SignalRequest{Signal: "SIGTERM"}, nil)
 	mustStatus(http.StatusOK, http.MethodPost, base+"/exec", flaps.MachineExecRequest{Command: []string{"echo", "hi"}}, nil)
@@ -259,6 +260,7 @@ func TestServerDrivesBackend(t *testing.T) {
 		"Start " + key,
 		"Restart " + key,
 		"Suspend " + key,
+		"Start " + key,
 		"Update " + key + " launch=true",
 		"Signal " + key + " SIGTERM",
 		"Exec " + key + " echo hi",

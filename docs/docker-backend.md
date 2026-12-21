@@ -93,7 +93,7 @@ A machine's container is built from its config:
 | stop | Stop it with its stop signal and timeout. |
 | restart | Restart it (`docker restart`: the root filesystem stays; what Fly does there has not been measured). |
 | suspend | `docker pause`; start resumes it, root filesystem and all. |
-| update | Stop and remove the container, create a new one from the new config on the same volumes, start it (`skip_launch`: no new container until the next start). |
+| update | Stop and remove the container, create a new one from the new config on the same volumes, start it (`skip_launch`, or a machine that was not running: no new container until the next start). |
 | destroy | Remove the container forcibly, then reap the machine. |
 | exec | Run the command (argv, or `cmd` split on spaces) in `/`, whatever the image's `WORKDIR`, as Fly does, and return stdout, stderr and the exit code; `timeout` (default 30s) bounds it; `stdin` is not supported. |
 | signal | Send the signal to the main process. |

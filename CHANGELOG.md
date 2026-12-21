@@ -231,6 +231,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `skip_launch` the new version is recorded without booting: the machine goes
   through `replacing` and rests in `stopped` (an `update` event, no `launch`),
   or stays `created` if it never booted. This holds for both backends.
+- An update without `skip_launch` booted the new version whatever the
+  machine's state. As on Fly, it now boots it only if the machine was running:
+  a machine that is `created`, `stopped` or `suspended` is replaced and rests
+  in `stopped` with the new version, and a `start` boots it.
 - Docker backend: deleting an app right after destroying one of its machines
   with `force` answered `500`, because the daemon was still removing the
   machine's container and refused a second removal (`409`, "removal … already
