@@ -80,10 +80,11 @@ type fakeVolume struct {
 }
 
 type fakeExec struct {
-	Container string
-	Cmd       []string
-	ExitCode  int
-	Running   bool
+	Container  string
+	Cmd        []string
+	WorkingDir string
+	ExitCode   int
+	Running    bool
 }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
@@ -197,6 +198,30 @@ func (fd *fakeDaemon) container(ref string) *fakeContainer {
 		return nil
 	}
 	cp := *c
+	return &cp
+}
+
+// exec returns a copy of an exec instance (nil if absent).
+func (fd *fakeDaemon) exec(id string) *fakeExec {
+	fd.mu.Lock()
+	defer fd.mu.Unlock()
+	e, ok := fd.execs[id]
+	if !ok {
+		return nil
+	}
+	cp := *e
+	return &cp
+}
+
+// lastExec returns a copy of the newest exec instance (nil if none): IDs are
+// zero-padded, so the newest is the greatest.
+func (fd *fakeDaemon) lastExec() *fakeExec {
+	fd.mu.Lock()
+	defer fd.mu.Unlock()
+	if len(fd.execs) == 0 {
+		return nil
+	}
+	cp := *fd.execs[slices.Max(slices.Collect(maps.Keys(fd.execs)))]
 	return &cp
 }
 
@@ -713,10 +738,13 @@ func (fd *fakeDaemon) serveContainer(w http.ResponseWriter, r *http.Request, c *
 			fakeError(w, 409, "container "+c.ID+" is not running")
 			return
 		}
-		var in struct{ Cmd []string }
+		var in struct {
+			Cmd        []string
+			WorkingDir string
+		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		id := fd.nextID("e")
-		fd.execs[id] = &fakeExec{Container: c.ID, Cmd: in.Cmd}
+		fd.execs[id] = &fakeExec{Container: c.ID, Cmd: in.Cmd, WorkingDir: in.WorkingDir}
 		writeJSONFake(w, 201, map[string]string{"Id": id})
 	default:
 		fakeError(w, 404, "fake daemon: no container route for "+r.Method+" "+op)

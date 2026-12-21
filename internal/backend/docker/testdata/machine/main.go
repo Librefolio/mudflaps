@@ -15,6 +15,7 @@
 //	machine cat PATH         print a file
 //	machine write PATH TEXT  write a file
 //	machine env NAME         print an environment variable
+//	machine pwd              print the working directory
 //	machine get URL          print the body of an HTTP GET (exit 1 unless 200)
 package main
 
@@ -58,6 +59,12 @@ func main() {
 		}
 	case args[0] == "env" && len(args) == 2:
 		fmt.Println(os.Getenv(args[1]))
+	case args[0] == "pwd":
+		dir, err := os.Getwd()
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(dir)
 	case args[0] == "get" && len(args) == 2:
 		client := &http.Client{Timeout: 10 * time.Second}
 		resp, err := client.Get(args[1])

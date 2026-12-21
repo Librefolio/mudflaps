@@ -285,12 +285,12 @@ func TestExec(t *testing.T) {
 	cl := fd.client()
 	ctx := t.Context()
 	id, _ := cl.CreateContainer(ctx, "c", "", ContainerSpec{Image: "app:1"})
-	if _, err := cl.ExecCreate(ctx, id, []string{"ls"}); err == nil {
+	if _, err := cl.ExecCreate(ctx, id, ExecConfig{Cmd: []string{"ls"}}); err == nil {
 		t.Fatal("exec in a stopped container succeeded")
 	}
 	_ = cl.StartContainer(ctx, id)
 
-	execID, err := cl.ExecCreate(ctx, id, []string{"false", "--stderr"})
+	execID, err := cl.ExecCreate(ctx, id, ExecConfig{Cmd: []string{"false", "--stderr"}, WorkingDir: "/srv"})
 	if err != nil {
 		t.Fatalf("ExecCreate: %v", err)
 	}
@@ -300,6 +300,9 @@ func TestExec(t *testing.T) {
 	}
 	if in, err := cl.InspectExec(ctx, execID); err != nil || in.ExitCode != 1 || in.Running {
 		t.Fatalf("InspectExec = %+v, %v", in, err)
+	}
+	if got := fd.exec(execID).WorkingDir; got != "/srv" {
+		t.Fatalf("exec working dir = %q, want /srv", got)
 	}
 }
 

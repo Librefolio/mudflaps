@@ -82,7 +82,8 @@ func randomHex(n int) string {
 
 // buildImage compiles testdata/machine for linux/amd64 and builds it into a
 // FROM scratch image that runs as 1000:1000 (a non-root process, with /data
-// its own so a fresh volume mounted there is writable).
+// its own so a fresh volume mounted there is writable) in WORKDIR /data, so
+// a test sees that exec does not start there.
 func buildImage(ctx context.Context, c *Client) error {
 	ctxTar, err := machineImageContext(ctx, "./testdata/machine")
 	if err != nil {
@@ -111,7 +112,7 @@ func machineImageContext(ctx context.Context, dir string) (io.Reader, error) {
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	dockerfile := "FROM scratch\nCOPY machine /machine\nCOPY --chown=1000:1000 data /data\nUSER 1000:1000\nENTRYPOINT [\"/machine\"]\n"
+	dockerfile := "FROM scratch\nCOPY machine /machine\nCOPY --chown=1000:1000 data /data\nUSER 1000:1000\nWORKDIR /data\nENTRYPOINT [\"/machine\"]\n"
 	if err := tw.WriteHeader(&tar.Header{Name: "data/", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
 		return nil, err
 	}
@@ -236,6 +237,9 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	}
 	if got := execOK(t, b, "m1", "/machine", "stderr", "oops"); got.Stderr != "oops\n" || got.Stdout != "" {
 		t.Fatalf("stderr exec = %+v", got)
+	}
+	if got := execOK(t, b, "m1", "/machine", "pwd"); got.Stdout != "/\n" {
+		t.Fatalf("exec working dir = %q, want / (the image's WORKDIR is /data)", got.Stdout)
 	}
 	if got := execOK(t, b, "m1", "/machine", "exit", "3"); got.ExitCode != 3 {
 		t.Fatalf("exit code = %d, want 3", got.ExitCode)

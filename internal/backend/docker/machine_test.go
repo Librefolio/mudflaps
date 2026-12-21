@@ -401,6 +401,10 @@ func TestExecSignalPs(t *testing.T) {
 	if err != nil || res.Stdout != "ran: ls -l /\n" || res.ExitCode != 0 {
 		t.Fatalf("Exec with cmd = %+v, %v", res, err)
 	}
+	// As on Fly, the command runs in /, whatever the image's WORKDIR.
+	if got := fd.lastExec().WorkingDir; got != "/" {
+		t.Fatalf("exec working dir = %q, want /", got)
+	}
 	if _, err := b.Exec(ctx, "demo", "m1", flaps.MachineExecRequest{Cmd: "cat", Stdin: "x"}); err == nil {
 		t.Fatal("Exec with stdin succeeded")
 	}

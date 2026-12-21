@@ -459,10 +459,21 @@ func (c *Client) ArchiveFromContainer(ctx context.Context, id, path string) (io.
 
 // ---- exec ----
 
+// ExecConfig is what ExecCreate runs.
+type ExecConfig struct {
+	Cmd []string
+	// WorkingDir is the directory the command starts in; empty is the
+	// container's working directory.
+	WorkingDir string
+}
+
 // ExecCreate prepares a command in a running container, attached to stdout and
 // stderr, and returns the exec ID.
-func (c *Client) ExecCreate(ctx context.Context, id string, cmd []string) (string, error) {
-	in := map[string]any{"Cmd": cmd, "AttachStdout": true, "AttachStderr": true, "Tty": false}
+func (c *Client) ExecCreate(ctx context.Context, id string, cfg ExecConfig) (string, error) {
+	in := map[string]any{"Cmd": cfg.Cmd, "AttachStdout": true, "AttachStderr": true, "Tty": false}
+	if cfg.WorkingDir != "" {
+		in["WorkingDir"] = cfg.WorkingDir
+	}
 	var out struct {
 		ID string `json:"Id"`
 	}

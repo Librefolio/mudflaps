@@ -243,6 +243,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   was taken. As on Fly, it now answers `400` (`invalid_argument: unable to
   perform backup against uninitialized volume`): a volume is initialized once
   a machine starts with it attached, or when it is restored from a snapshot.
+- Docker backend: `exec` started in the image's `WORKDIR`. On Fly it starts
+  in `/`, and now does here too.
 
 ## [0.5.0] - 2026-07-16
 
