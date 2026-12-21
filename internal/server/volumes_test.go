@@ -169,17 +169,29 @@ func TestExtendVolume(t *testing.T) {
 		t.Fatalf("extend a missing volume = %d, want 404", code)
 	}
 
-	// An attached volume reports needs_restart.
-	if code, body := h.do(http.MethodPost, "/v1/apps/demo/machines", flaps.CreateMachineRequest{Config: &flaps.MachineConfig{
+	// As on Fly, an attached volume needs a restart unless its machine is
+	// started: false while it runs, true once it is stopped (or before it has
+	// booted).
+	m := h.machineIn("demo", flaps.CreateMachineRequest{Config: &flaps.MachineConfig{
 		Image: "nginx", Mounts: []flaps.MachineMount{{Volume: vol.ID, Path: "/data"}},
-	}}, nil); code != http.StatusOK {
-		t.Fatalf("create machine: %d %s", code, body)
+	}})
+	extend := func(size int, wantRestart bool, when string) {
+		t.Helper()
+		code, body := h.do(http.MethodPut, path, flaps.ExtendVolumeRequest{SizeGb: size}, nil)
+		if code != http.StatusOK {
+			t.Fatalf("extend %s = %d %s", when, code, body)
+		}
+		var res flaps.ExtendVolumeResponse
+		h.mustJSON(body, &res)
+		if res.Volume.SizeGb != size || res.NeedsRestart != wantRestart {
+			t.Fatalf("extend %s = %+v, want %d GB with needs_restart %v", when, res, size, wantRestart)
+		}
 	}
-	_, body = h.do(http.MethodPut, path, flaps.ExtendVolumeRequest{SizeGb: 20}, nil)
-	h.mustJSON(body, &res)
-	if res.Volume.SizeGb != 20 || !res.NeedsRestart {
-		t.Fatalf("extend attached volume = %+v, want 20 GB with needs_restart", res)
-	}
+	extend(20, true, "while the machine is creating")
+	h.settle("demo", m.ID, "", flaps.StateStarted)
+	extend(30, false, "while the machine is started")
+	h.settle("demo", m.ID, "stop", flaps.StateStopped)
+	extend(40, true, "while the machine is stopped")
 }
 
 func (h *harness) snapshot(app, volID string) {

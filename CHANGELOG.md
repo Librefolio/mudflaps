@@ -19,8 +19,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`{"values": {name: value}}`, `null` deletes), atomically and under a single
   new secrets version.
 - `PUT /v1/apps/{app}/volumes/{vol}/extend` grows a volume (never shrinks it,
-  `400` otherwise) and answers `{needs_restart, volume}`; `needs_restart` is
-  set when the volume is attached to a machine.
+  `400` otherwise) and answers `{needs_restart, volume}`; as on Fly,
+  `needs_restart` is set when the volume is attached to a machine that is not
+  started (a started machine's filesystem grows online).
 - Volume creation honors `snapshot_retention` (default 5 days),
   `auto_backup_enabled` (default `true`), `require_unique_zone` (default
   `true`: same-named volumes land in different zones) and

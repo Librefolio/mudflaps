@@ -141,8 +141,8 @@ func (s *Server) updateVolume(w http.ResponseWriter, r *http.Request) {
 }
 
 // extendVolume handles PUT .../volumes/{vol}/extend: grow a volume, never
-// shrink it. A volume attached to a machine reports needs_restart, the path a
-// client must handle when the filesystem cannot grow online.
+// shrink it. As on Fly, needs_restart is true when the volume is attached to a
+// machine that is not started: a started machine's filesystem grows online.
 func (s *Server) extendVolume(w http.ResponseWriter, r *http.Request) {
 	app, vol := r.PathValue("app"), r.PathValue("vol")
 	var req flaps.ExtendVolumeRequest
@@ -171,7 +171,14 @@ func (s *Server) extendVolume(w http.ResponseWriter, r *http.Request) {
 	if s.handleVolumeLookup(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, flaps.ExtendVolumeResponse{Volume: updated, NeedsRestart: updated.AttachedMachine != nil})
+	// The machine is read after the volume, outside UpdateVolume's lock. One
+	// that is gone meanwhile no longer holds the volume.
+	needsRestart := false
+	if updated.AttachedMachine != nil {
+		m, err := s.store.GetMachine(app, *updated.AttachedMachine)
+		needsRestart = err == nil && m.State != flaps.StateStarted
+	}
+	writeJSON(w, http.StatusOK, flaps.ExtendVolumeResponse{Volume: updated, NeedsRestart: needsRestart})
 }
 
 // listVolumeSnapshots handles GET .../volumes/{vol}/snapshots: the volume's

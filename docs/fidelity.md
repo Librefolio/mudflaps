@@ -274,9 +274,10 @@ two cases has not been measured.
 
 `PUT .../extend` with `{size_gb}` grows a volume and answers
 `{needs_restart, volume}`; a size that is not larger than the current one is a
-`400`. `needs_restart` is `true` when the volume is attached to a machine —
-mudflaps' choice, so a client exercises its restart path; real Fly decides it
-from the host.
+`400`. `needs_restart` is `true` when the volume is attached to a machine that
+is not `started`, and `false` otherwise. On Fly a started machine's filesystem
+grows online (`false`) and a stopped one needs a restart (`true`); the other
+states of the machine are not measured and follow the stopped case.
 
 ## Secrets
 

@@ -596,6 +596,49 @@ func TestStopAndRestartAcceptInputs(t *testing.T) {
 	}
 }
 
+// machineIn creates a machine in app (which must exist) with the given request
+// and returns it as the create answered.
+func (h *harness) machineIn(app string, req flaps.CreateMachineRequest) flaps.Machine {
+	h.t.Helper()
+	if req.Config == nil {
+		req.Config = &flaps.MachineConfig{Image: "nginx"}
+	}
+	code, body := h.do(http.MethodPost, "/v1/apps/"+app+"/machines", req, nil)
+	if code != http.StatusOK {
+		h.t.Fatalf("create machine: %d %s", code, body)
+	}
+	var m flaps.Machine
+	h.mustJSON(body, &m)
+	return m
+}
+
+// getMachine reads a machine back.
+func (h *harness) getMachine(app, id string) flaps.Machine {
+	h.t.Helper()
+	code, body := h.do(http.MethodGet, "/v1/apps/"+app+"/machines/"+id, nil, nil)
+	if code != http.StatusOK {
+		h.t.Fatalf("get machine: %d %s", code, body)
+	}
+	var m flaps.Machine
+	h.mustJSON(body, &m)
+	return m
+}
+
+// settle makes a lifecycle call (an empty op is none) and lets it settle; the
+// machine must then be in want.
+func (h *harness) settle(app, id, op string, want flaps.MachineState) {
+	h.t.Helper()
+	if op != "" {
+		if code, body := h.do(http.MethodPost, "/v1/apps/"+app+"/machines/"+id+"/"+op, nil, nil); code != http.StatusOK {
+			h.t.Fatalf("%s: %d %s", op, code, body)
+		}
+	}
+	h.clk.Advance(time.Hour)
+	if got := h.getMachine(app, id).State; got != want {
+		h.t.Fatalf("state after %q = %s, want %s", op, got, want)
+	}
+}
+
 // TestStopAcceptsDurationStringTimeout is the regression for audit H1: fly-go
 // sends `timeout` as a duration string ("0s"), and stop must accept it, not 400.
 func TestStopAcceptsDurationStringTimeout(t *testing.T) {
