@@ -413,6 +413,10 @@ func TestExecSignalPs(t *testing.T) {
 	if err != nil || res.Stdout != "ran: ls -l /\n" || res.ExitCode != 0 {
 		t.Fatalf("Exec with cmd = %+v, %v", res, err)
 	}
+	// As on Fly, the command runs as root with HOME=/, whatever the image's USER.
+	if e := fd.lastExec(); e.User != "0" || !slices.Contains(e.Env, "HOME=/") {
+		t.Fatalf("exec user %q env %q, want 0 and HOME=/", e.User, e.Env)
+	}
 	// As on Fly, the command runs in /, whatever the image's WORKDIR.
 	if got := fd.lastExec().WorkingDir; got != "/" {
 		t.Fatalf("exec working dir = %q, want /", got)

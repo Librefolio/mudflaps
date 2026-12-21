@@ -397,8 +397,9 @@ func (b *Backend) Exec(ctx context.Context, app, machineID string, req flaps.Mac
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// Fly runs the command in /, whatever the image's WORKDIR.
-	execID, err := b.client.ExecCreate(ctx, b.containerName(app, machineID), ExecConfig{Cmd: cmd, WorkingDir: "/"})
+	// Fly runs the command as root in /, with HOME=/, whatever the image's
+	// USER and WORKDIR.
+	execID, err := b.client.ExecCreate(ctx, b.containerName(app, machineID), ExecConfig{Cmd: cmd, WorkingDir: "/", User: "0", Env: []string{"HOME=/"}})
 	if err != nil {
 		return flaps.ExecResponse{}, err
 	}

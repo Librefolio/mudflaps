@@ -241,6 +241,13 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	if got := execOK(t, b, "m1", "/machine", "stderr", "oops"); got.Stderr != "oops\n" || got.Stdout != "" {
 		t.Fatalf("stderr exec = %+v", got)
 	}
+	// As on Fly, exec runs as root with HOME=/ (the image's USER is 1000).
+	if got := execOK(t, b, "m1", "/machine", "uid"); got.Stdout != "0\n" {
+		t.Fatalf("exec uid = %q, want 0", got.Stdout)
+	}
+	if got := execOK(t, b, "m1", "/machine", "env", "HOME"); got.Stdout != "/\n" {
+		t.Fatalf("exec HOME = %q, want /", got.Stdout)
+	}
 	if got := execOK(t, b, "m1", "/machine", "pwd"); got.Stdout != "/\n" {
 		t.Fatalf("exec working dir = %q, want / (the image's WORKDIR is /data)", got.Stdout)
 	}

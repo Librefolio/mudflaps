@@ -294,6 +294,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a machine starts with it attached, or when it is restored from a snapshot.
 - Docker backend: `exec` started in the image's `WORKDIR`. On Fly it starts
   in `/`, and now does here too.
+- Docker backend: `exec` ran as the image's `USER`. On Fly it runs as root,
+  with `HOME=/`, whatever the image declares; it now does here too.
 - Docker backend: a machine started again after a stop (or an exit) kept its
   root filesystem, because the stopped container was started again. On Fly a
   stop and a start give a fresh root filesystem, and the volumes keep their

@@ -290,9 +290,12 @@ func TestExec(t *testing.T) {
 	}
 	_ = cl.StartContainer(ctx, id)
 
-	execID, err := cl.ExecCreate(ctx, id, ExecConfig{Cmd: []string{"false", "--stderr"}, WorkingDir: "/srv"})
+	execID, err := cl.ExecCreate(ctx, id, ExecConfig{Cmd: []string{"false", "--stderr"}, WorkingDir: "/srv", User: "0", Env: []string{"HOME=/"}})
 	if err != nil {
 		t.Fatalf("ExecCreate: %v", err)
+	}
+	if e := fd.exec(execID); e.User != "0" || len(e.Env) != 1 || e.Env[0] != "HOME=/" {
+		t.Fatalf("exec sent user %q env %q, want 0 and [HOME=/]", e.User, e.Env)
 	}
 	stdout, stderr, err := cl.ExecStart(ctx, execID)
 	if err != nil || string(stdout) != "ran: false --stderr\n" || string(stderr) != "to stderr\n" {

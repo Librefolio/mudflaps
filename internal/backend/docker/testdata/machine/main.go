@@ -59,6 +59,8 @@ func main() {
 		}
 	case args[0] == "env" && len(args) == 2:
 		fmt.Println(os.Getenv(args[1]))
+	case args[0] == "uid":
+		fmt.Println(os.Getuid())
 	case args[0] == "pwd":
 		dir, err := os.Getwd()
 		if err != nil {

@@ -83,6 +83,8 @@ type fakeExec struct {
 	Container  string
 	Cmd        []string
 	WorkingDir string
+	User       string
+	Env        []string
 	ExitCode   int
 	Running    bool
 }
@@ -747,10 +749,12 @@ func (fd *fakeDaemon) serveContainer(w http.ResponseWriter, r *http.Request, c *
 		var in struct {
 			Cmd        []string
 			WorkingDir string
+			User       string
+			Env        []string
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		id := fd.nextID("e")
-		fd.execs[id] = &fakeExec{Container: c.ID, Cmd: in.Cmd, WorkingDir: in.WorkingDir}
+		fd.execs[id] = &fakeExec{Container: c.ID, Cmd: in.Cmd, WorkingDir: in.WorkingDir, User: in.User, Env: in.Env}
 		writeJSONFake(w, 201, map[string]string{"Id": id})
 	default:
 		fakeError(w, 404, "fake daemon: no container route for "+r.Method+" "+op)

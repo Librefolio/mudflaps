@@ -465,6 +465,11 @@ type ExecConfig struct {
 	// WorkingDir is the directory the command starts in; empty is the
 	// container's working directory.
 	WorkingDir string
+	// User runs the command as this user (a name or uid[:gid]); empty is
+	// the container's user.
+	User string
+	// Env adds KEY=value variables to the container's for the command.
+	Env []string
 }
 
 // ExecCreate prepares a command in a running container, attached to stdout and
@@ -473,6 +478,12 @@ func (c *Client) ExecCreate(ctx context.Context, id string, cfg ExecConfig) (str
 	in := map[string]any{"Cmd": cfg.Cmd, "AttachStdout": true, "AttachStderr": true, "Tty": false}
 	if cfg.WorkingDir != "" {
 		in["WorkingDir"] = cfg.WorkingDir
+	}
+	if cfg.User != "" {
+		in["User"] = cfg.User
+	}
+	if len(cfg.Env) > 0 {
+		in["Env"] = cfg.Env
 	}
 	var out struct {
 		ID string `json:"Id"`
