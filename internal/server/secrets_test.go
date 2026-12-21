@@ -33,16 +33,25 @@ func TestUpdateSecretsInBulk(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("bulk update = %d %s", code, body)
 	}
-	if strings.Contains(string(body), "alpha") || strings.Contains(string(body), "beta") {
-		t.Fatalf("bulk update leaked a value: %s", body)
-	}
 	var upd flaps.UpdateAppSecretsResp
 	h.mustJSON(body, &upd)
 	if upd.Version != set.Version+1 {
 		t.Fatalf("bulk version = %d, want exactly one bump over %d", upd.Version, set.Version)
 	}
-	if len(upd.Secrets) != 2 || upd.Secrets[0].Name != "A" || upd.Secrets[1].Name != "B" || upd.Secrets[0].Digest == "" {
-		t.Fatalf("bulk secrets = %+v, want A and B with digests", upd.Secrets)
+	// As on Fly, the answer carries the values the call set, in clear.
+	value := func(sec flaps.AppSecret) string {
+		if sec.Value == nil {
+			return "<null>"
+		}
+		return *sec.Value
+	}
+	if len(upd.Secrets) != 2 || upd.Secrets[0].Name != "A" || upd.Secrets[1].Name != "B" || upd.Secrets[0].Digest == "" ||
+		value(upd.Secrets[0]) != "alpha" || value(upd.Secrets[1]) != "beta" {
+		t.Fatalf("bulk secrets = %+v, want A and B with digests and their values", upd.Secrets)
+	}
+	// Reads never carry a value.
+	if _, body := h.do(http.MethodGet, "/v1/apps/demo/secrets", nil, nil); strings.Contains(string(body), "alpha") || strings.Contains(string(body), "beta") {
+		t.Fatalf("a read leaked a value: %s", body)
 	}
 	if code, _ := h.do(http.MethodGet, "/v1/apps/demo/secrets/OLD", nil, nil); code != http.StatusNotFound {
 		t.Fatalf("OLD after bulk delete = %d, want 404", code)
@@ -61,9 +70,14 @@ func TestUpdateSecretsInBulk(t *testing.T) {
 		t.Fatal("a rejected batch set C")
 	}
 	_, body = h.do(http.MethodPost, "/v1/apps/demo/secrets", flaps.UpdateAppSecretsRequest{Values: map[string]*string{"A": strPtr("alpha2")}}, nil)
+	upd = flaps.UpdateAppSecretsResp{}
 	h.mustJSON(body, &upd)
 	if upd.Version != set.Version+2 {
 		t.Fatalf("version after rejected batches = %d, want %d", upd.Version, set.Version+2)
+	}
+	// Only the values this call set: B, untouched, has none.
+	if len(upd.Secrets) != 2 || value(upd.Secrets[0]) != "alpha2" || upd.Secrets[1].Value != nil {
+		t.Fatalf("secrets after setting A alone = %+v, want A's new value and none for B", upd.Secrets)
 	}
 
 	if code, _ := h.do(http.MethodPost, "/v1/apps/nope/secrets", flaps.UpdateAppSecretsRequest{Values: map[string]*string{"A": strPtr("a")}}, nil); code != http.StatusNotFound {

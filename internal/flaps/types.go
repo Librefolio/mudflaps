@@ -440,8 +440,8 @@ type IssuedCertInfo struct {
 	CertificateAuthority string `json:"certificate_authority,omitempty"`
 }
 
-// AppSecret is a secret's metadata. mudflaps is apply-only: it stores a digest,
-// never the value, so `value` is always null on read.
+// AppSecret is a secret's metadata. Reads never carry the value (`value` is
+// null); the answer of a bulk POST .../secrets carries the values it set.
 type AppSecret struct {
 	Name      string  `json:"name"`
 	Value     *string `json:"value,omitempty"`
@@ -473,7 +473,8 @@ type UpdateAppSecretsRequest struct {
 }
 
 // UpdateAppSecretsResp is the POST .../secrets response: the app's secrets
-// after the change (metadata only) and the single new secrets version.
+// after the change (with the values this call set, as on Fly) and the single
+// new secrets version.
 type UpdateAppSecretsResp struct {
 	Secrets []AppSecret `json:"secrets"`
 	Version uint64      `json:"version"`

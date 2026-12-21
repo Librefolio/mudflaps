@@ -281,8 +281,11 @@ states of the machine are not measured and follow the stopped case.
 
 ## Secrets
 
-Secrets are apply-only: reads return a digest, never the value
-(`show_secrets` is not modeled). The values themselves stay in memory, never
+Secrets are apply-only on read: reads return a digest, never the value
+(`show_secrets` is not modeled). The answer of `POST .../secrets` carries, as
+on Fly, the values that call set, in clear; whether Fly also returns the
+values of the secrets the call did not touch has not been measured, and
+mudflaps leaves them out. The values themselves stay in memory, never
 on disk, so a backend that runs workloads can inject them into machines.
 `min_secrets_version` on a machine create or update must not be newer than the
 app's secrets version (`412` otherwise); `skip_secrets` runs the machine

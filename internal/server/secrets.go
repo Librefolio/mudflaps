@@ -9,8 +9,9 @@ import (
 	"github.com/intentius/mudflaps/internal/store"
 )
 
-// Secrets are apply-only: no endpoint ever returns a secret value, only a
-// digest. The store keeps the values in memory for backends that inject them
+// Secrets are apply-only on read: no read returns a secret value, only a
+// digest. The answer of a bulk POST .../secrets carries the values it set, as
+// on Fly. The store keeps the values in memory for backends that inject them
 // into machines.
 
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +52,8 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 
 // updateSecrets handles POST .../secrets: set and delete many secrets at once.
 // The batch is validated first and applied atomically under a single new
-// secrets version; a null value deletes that secret.
+// secrets version; a null value deletes that secret. The answer lists the
+// app's secrets, with the values this call set.
 func (s *Server) updateSecrets(w http.ResponseWriter, r *http.Request) {
 	app := r.PathValue("app")
 	if _, err := s.store.GetApp(app); errors.Is(err, store.ErrAppNotFound) {
@@ -76,6 +78,13 @@ func (s *Server) updateSecrets(w http.ResponseWriter, r *http.Request) {
 	secs, version, err := s.store.UpdateSecrets(app, req.Values, now)
 	if s.handleSecretLookup(w, err) {
 		return
+	}
+	// As on Fly, the answer carries the values this call set, in clear.
+	for i := range secs {
+		if v := req.Values[secs[i].Name]; v != nil {
+			value := *v
+			secs[i].Value = &value
+		}
 	}
 	writeJSON(w, http.StatusOK, flaps.UpdateAppSecretsResp{Secrets: secs, Version: version})
 }

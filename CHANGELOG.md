@@ -17,7 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   startup. `/_mudflaps/health` reports the running backend.
 - `POST /v1/apps/{app}/secrets` sets and deletes secrets in bulk
   (`{"values": {name: value}}`, `null` deletes), atomically and under a single
-  new secrets version.
+  new secrets version. As on Fly, its answer carries the values it set.
 - `PUT /v1/apps/{app}/volumes/{vol}/extend` grows a volume (never shrinks it,
   `400` otherwise) and answers `{needs_restart, volume}`; as on Fly,
   `needs_restart` is set when the volume is attached to a machine that is not
@@ -189,7 +189,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (default and cap 1000); the machine list takes `updated_after`.
 - Destroying a machine that is already `destroying` succeeds without doing
   anything, as the spec describes (it answered `412` without `force`).
-- Secret values are now kept in memory (still never returned by the API, never
+- Secret values are now kept in memory (never returned by a read, never
   written to disk), so a backend that runs workloads can inject them.
 
 ### Fixed
