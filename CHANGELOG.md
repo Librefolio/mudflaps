@@ -105,6 +105,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   started machines' containers, whose exits sent no event meanwhile); a
   machine or volume whose inspect fails with anything but a 404 is `unknown`
   until an inspect succeeds. An injected status still wins.
+- Deleted volumes as on Fly: with `-volume-destroy-delay`
+  (`MUDFLAPS_VOLUME_DESTROY_DELAY`, a Go duration) a deleted volume can still
+  be read, `waiting_for_detach` (the list: `scheduling_destroy`) for that long
+  and then `pending_destroy`, until a day after the delete; a second delete
+  answers it `destroyed` again, without destroying anything. Unset or `0`, it
+  is gone at once, as before.
 - Docker volume snapshots hold the volume's data: a snapshot copies its files
   (through a helper container, also while a machine runs on it) into
   `<data dir>/<namespace>/snapshots/`, with the real `size` and `sha256:`
@@ -236,6 +242,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an update replaced that version meanwhile. As on Fly, it now ends with
   `409` (`aborted: machine version was replaced while waiting for desired
   state, <state>`).
+- Deleting a volume answered it with the state it had. As on Fly, the delete
+  now answers it `destroyed`.
 - A volume's `attached_machine_id` was always `null`. It now follows the
   `config.mounts` of the app's machines: set when a machine that mounts the
   volume is created or updated, cleared when the mount is dropped or the

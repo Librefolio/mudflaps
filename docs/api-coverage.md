@@ -45,7 +45,7 @@ rather than a misleading success.
 | POST | `/v1/apps/{app}/volumes/{vol}/snapshots` | Take a snapshot (expires after `snapshot_retention` days); answers with Fly's backup record, the snapshot's ID in `Msg.backup.graph_id`. |
 | PUT | `/v1/apps/{app}/volumes/{vol}/extend` | Grow a volume (never shrink); answers `{needs_restart, volume}`. |
 | PUT | `/v1/apps/{app}/volumes/{vol}` | Update a volume. |
-| DELETE | `/v1/apps/{app}/volumes/{vol}` | Delete a volume. |
+| DELETE | `/v1/apps/{app}/volumes/{vol}` | Delete a volume; answers it `destroyed` (readable for a while with `-volume-destroy-delay`). |
 | GET | `/v1/apps/{app}/secrets` | List secrets (names + digests; never values). |
 | POST | `/v1/apps/{app}/secrets` | Set and delete secrets in bulk, atomically, under one new version; answers with the values it set, as Fly does. |
 | GET | `/v1/apps/{app}/secrets/{name}` | Get a secret's metadata (never its value). |

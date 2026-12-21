@@ -291,6 +291,19 @@ volume of the app is still ignored, where real Fly would reject it. Deleting a
 volume that is attached to a machine is refused the same way (`412`,
 `failed_precondition`) until the machine is destroyed and reaped.
 
+A delete answers `200` with the volume, `state: "destroyed"`, as Fly does. On
+Fly the volume can then still be read: a `GET` answers `waiting_for_detach`
+(the list, at the same moment, `scheduling_destroy`) for about 10 s, then
+both `pending_destroy`, which Fly's documentation keeps for a day; a second
+delete answers `200` and `destroyed` again. mudflaps does the same with
+`-volume-destroy-delay` (`MUDFLAPS_VOLUME_DESTROY_DELAY`, a Go duration; 10.5 s
+measured), forgetting the volume a day after the delete. For everything else
+it is a volume the app no longer has: a snapshot or an extend answers `404`,
+the org's list leaves it out, and a machine that mounts it is accepted like
+one that mounts any unknown volume (see above). What Fly does there has not
+been measured. Unset or `0`, the volume is gone at once and a `GET` answers
+`404`.
+
 At creation `snapshot_retention` (days, default 5) and `auto_backup_enabled`
 (default `true`) are kept and always present on the wire, as in fly-go;
 `attached_alloc_id` is always `null`. Zones are `local-1`, `local-2`, …:

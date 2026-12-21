@@ -77,6 +77,8 @@ type appEntry struct {
 	certs        map[string]*flaps.CertificateDetailResponse
 	// snapshots outlive their volume until they expire.
 	snapshots map[string]*storedSnapshot
+	// destroyed are deleted volumes still shown (see KeepDestroyedVolume).
+	destroyed map[string]*DestroyedVolume
 	// hosts is what each source said about the hosts of the app's machines
 	// and volumes, by machineHostKey/volumeHostKey (see host.go).
 	hosts map[string]hostStatus

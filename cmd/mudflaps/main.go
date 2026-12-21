@@ -72,6 +72,8 @@ func run() error {
 		"docker backend: directory for mudflaps' files — /.fly/api sockets, snapshots (in a container: where MUDFLAPS_DATA_VOLUME is mounted)")
 	dataVolume := flag.String("data-volume", os.Getenv("MUDFLAPS_DATA_VOLUME"),
 		"docker backend: named volume holding the data directory, when mudflaps runs in a container")
+	volumeDestroyDelay := flag.Duration("volume-destroy-delay", envDuration("MUDFLAPS_VOLUME_DESTROY_DELAY", 0),
+		"a deleted volume reads waiting_for_detach this long, then pending_destroy for a day, as on Fly (0: gone at once)")
 	proxyAddr := flag.String("proxy-addr", os.Getenv("MUDFLAPS_PROXY_ADDR"),
 		"Fly Proxy: address to listen on (host:port); off when empty")
 	proxyDomain := flag.String("proxy-domain", envOr("MUDFLAPS_PROXY_DOMAIN", proxy.DefaultDomain),
@@ -143,6 +145,8 @@ func run() error {
 			Labels:           labels,
 		},
 		Proxy: proxy.Config{Addr: *proxyAddr, Domain: *proxyDomain, Idle: *proxyIdle},
+
+		VolumeDestroyDelay: *volumeDestroyDelay,
 
 		CertificateIssueDelay: issueDelay,
 		CreatedSettleDelay:    settleDelay,

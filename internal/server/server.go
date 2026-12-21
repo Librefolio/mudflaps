@@ -118,6 +118,11 @@ type Options struct {
 	// memory backend, Docker only to the docker backend.
 	Backend string
 	Docker  docker.Config
+	// VolumeDestroyDelay keeps a deleted volume readable, as Fly does: a GET
+	// reads waiting_for_detach (the list scheduling_destroy) for this long,
+	// then pending_destroy, until it is forgotten a day after the delete, and
+	// a second delete answers it again. Zero (the default) forgets it at once.
+	VolumeDestroyDelay time.Duration
 	// Proxy turns on mudflaps' Fly Proxy when Proxy.Addr is set; it needs a
 	// backend that runs machines (docker).
 	Proxy proxy.Config
@@ -134,6 +139,9 @@ type Options struct {
 
 // Server holds the mudflaps state and serves the API.
 type Server struct {
+	// volumeDestroyDelay is Options.VolumeDestroyDelay.
+	volumeDestroyDelay time.Duration
+
 	version     string
 	clk         clock.Clock
 	log         *slog.Logger
@@ -189,6 +197,9 @@ func Open(opts Options) (*Server, error) {
 		be = d
 	default:
 		return nil, fmt.Errorf("unknown backend %q (available: %s)", opts.Backend, strings.Join(backendNames, ", "))
+	}
+	if opts.VolumeDestroyDelay < 0 {
+		return nil, fmt.Errorf("negative volume destroy delay %s", opts.VolumeDestroyDelay)
 	}
 	s := newServer(opts, st, be)
 	if api, ok := be.(backend.APIServer); ok {
@@ -298,6 +309,7 @@ func newServer(opts Options, st *store.Store, be backend.Backend) *Server {
 
 		createdSettleDelay: opts.CreatedSettleDelay,
 	}
+	s.volumeDestroyDelay = opts.VolumeDestroyDelay
 	s.routes()
 	return s
 }

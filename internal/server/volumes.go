@@ -28,6 +28,7 @@ func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusNotFound, "app not found")
 		return
 	}
+	vols = s.withDestroyedVolumes(r.PathValue("app"), vols)
 	page, next := paginate(vols, func(v flaps.Volume) string { return v.ID }, p)
 	if next != "" {
 		w.Header().Set(NextCursorHeader, next)
@@ -119,6 +120,10 @@ func (s *Server) createVolume(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getVolume(w http.ResponseWriter, r *http.Request) {
 	v, err := s.store.GetVolume(r.PathValue("app"), r.PathValue("vol"))
+	if d, ok := s.destroyedVolume(r.PathValue("app"), r.PathValue("vol")); ok && errors.Is(err, store.ErrVolumeNotFound) {
+		writeJSON(w, http.StatusOK, d)
+		return
+	}
 	if s.handleVolumeLookup(w, err) {
 		return
 	}
@@ -276,6 +281,12 @@ var errVolumeNotLarger = errors.New("volume would not grow")
 func (s *Server) deleteVolume(w http.ResponseWriter, r *http.Request) {
 	app, vol := r.PathValue("app"), r.PathValue("vol")
 	v, err := s.store.GetVolume(app, vol)
+	if d, ok := s.destroyedVolume(app, vol); ok && errors.Is(err, store.ErrVolumeNotFound) {
+		// Deleted already: Fly answers it again, and nothing is destroyed twice.
+		d.State = volumeDestroyed
+		writeJSON(w, http.StatusOK, d)
+		return
+	}
 	if s.handleVolumeLookup(w, err) {
 		return
 	}
@@ -298,6 +309,8 @@ func (s *Server) deleteVolume(w http.ResponseWriter, r *http.Request) {
 	if s.handleVolumeHeld(w, err) || s.handleVolumeLookup(w, err) {
 		return
 	}
+	s.keepDestroyedVolume(app, deleted)
+	deleted.State = volumeDestroyed // as Fly answers
 	writeJSON(w, http.StatusOK, deleted)
 }
 
