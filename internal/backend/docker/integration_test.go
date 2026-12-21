@@ -302,9 +302,17 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 		t.Fatalf("root filesystem file after suspend and resume = %q, want it kept", got.Stdout)
 	}
 
-	setState(t, st, "m1", flaps.StateRestarting)
+	// A restart gives a fresh root filesystem too, as on Fly; the volume keeps
+	// its data.
+	setState(t, st, "m1", flaps.StateStarting)
 	b.Restart("demo", "m1")
 	waitState(t, st, "m1", flaps.StateStarted)
+	if got := execOK(t, b, "m1", "/machine", "cat", "/scratch/marker"); got.ExitCode == 0 {
+		t.Fatalf("root filesystem file after restart = %q, want it gone", got.Stdout)
+	}
+	if got := execOK(t, b, "m1", "/machine", "cat", "/data/kept"); got.Stdout != "persisted" {
+		t.Fatalf("volume data after restart = %q", got.Stdout)
+	}
 
 	// update: a new container with the new env, on the same volume.
 	if _, err := st.UpdateMachine("demo", "m1", func(m *flaps.Machine) error {

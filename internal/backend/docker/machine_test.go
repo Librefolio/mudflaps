@@ -230,11 +230,15 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal("start did not resume the suspended container in place")
 	}
 
-	setState(t, st, "m1", flaps.StateRestarting)
+	// A restart replaces the container, for a fresh root filesystem.
+	setState(t, st, "m1", flaps.StateStarting)
 	b.Restart("demo", "m1")
 	m := waitState(t, st, "m1", flaps.StateStarted)
 	if m.Events[0].Type != flaps.EventRestart {
 		t.Fatalf("events = %+v, want restart first", m.Events)
+	}
+	if c := fd.container("mf-demo-m1"); c.ID == suspendedID || !c.State.Running {
+		t.Fatal("restart kept the container")
 	}
 
 	// update: a new container from the new config replaces the old one.

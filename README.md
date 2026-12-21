@@ -19,7 +19,7 @@ Testing a Machines-API client, such as an infrastructure-as-code applier, requir
 ## Features
 
 - Stateful in-memory store of apps and machines with full CRUD.
-- Asynchronous lifecycle state machine on an injected clock: transient states (`creating`, `starting`, `stopping`, `restarting`, `suspending`, `replacing`, `destroying`) settle into resting states.
+- Asynchronous lifecycle state machine on an injected clock: transient states (`creating`, `starting`, `stopping`, `suspending`, `replacing`, `destroying`) settle into resting states.
 - Suspend/resume, cordon/uncordon, and machine metadata endpoints.
 - Machine leases with nonce, TTL, owner, and expiry; a mutation by a non-holder returns `409`, and a conflicting acquire returns the holder's lease envelope (without the nonce).
 - Synchronous version churn: an update mints a new `instance_id`, marks the prior version `replaced`, and returns the new version in the response.

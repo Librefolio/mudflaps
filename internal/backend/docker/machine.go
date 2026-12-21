@@ -185,19 +185,23 @@ func (b *Backend) Stop(app, machineID string) {
 	})
 }
 
-// Restart stops and starts the container.
+// Restart replaces the container with a new one, as Fly boots a restarted
+// machine afresh.
 func (b *Backend) Restart(app, machineID string) {
 	b.enqueue(app, machineID, "restart", func(ctx context.Context) error {
-		err := b.client.RestartContainer(ctx, b.containerName(app, machineID), "", nil)
-		if IsNotFound(err) {
-			return b.boot(ctx, app, machineID, flaps.EventRestart)
-		}
-		if err != nil {
+		// As on Fly, a restart boots the machine afresh: the container is
+		// stopped as config.stop_config says and replaced, so the root
+		// filesystem is the image's again; the volumes keep their data.
+		name := b.containerName(app, machineID)
+		if err := b.client.StopContainer(ctx, name, "", nil); err != nil && !IsNotFound(err) {
 			b.settleFromContainer(ctx, app, machineID, flaps.EventRestart)
 			return err
 		}
-		b.settle(app, machineID, flaps.StateStarted, flaps.EventRestart)
-		return nil
+		if err := b.removeContainer(ctx, name); err != nil {
+			b.settleFromContainer(ctx, app, machineID, flaps.EventRestart)
+			return err
+		}
+		return b.boot(ctx, app, machineID, flaps.EventRestart)
 	})
 }
 

@@ -20,9 +20,8 @@ stateDiagram-v2
     started --> stopping: POST stop
     stopping --> stopped
     stopped --> starting: POST start
-    started --> restarting: POST restart
-    stopped --> restarting: POST restart
-    restarting --> started
+    started --> starting: POST restart
+    stopped --> starting: POST restart
     started --> suspending: POST suspend
     suspending --> suspended
     suspended --> starting: POST start (resume)
@@ -41,7 +40,7 @@ The states the emulator actually enters fall into three groups:
 
 - Resting: `created`, `started`, `stopped`, `suspended`, and `failed` (see
   [Deploy-failure injection](#deploy-failure-injection)).
-- Transient: `creating`, `starting`, `stopping`, `restarting`, `suspending`,
+- Transient: `creating`, `starting`, `stopping`, `suspending`,
   `replacing`, `destroying`.
 - Terminal: `destroyed` (a destroyed machine is reaped from the store), and
   `replaced` for a superseded version.
@@ -55,6 +54,11 @@ replaced and rests in `stopped`, with the new version, until a start boots it.
 From the other states it boots as before (Fly's behavior there has not been
 measured). A destroyed machine is removed, so a subsequent operation returns
 `404` rather than resurrecting it.
+
+A restart answers `{"ok": true}`, and the machine reads `starting` until it
+is `started` again, as on Fly. There a restart boots the machine afresh: its
+root filesystem is the image's again and only its volumes keep their data,
+which the docker backend does too.
 
 A restart is accepted only from `started` or `stopped`, as on Fly; from any
 other state (`created`, a transient state, `suspended`, `failed`) it answers

@@ -931,12 +931,15 @@ func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
 }
 
 // restartMachine restarts a started or stopped machine; from any other state
-// Fly refuses it with 412, and so does mudflaps.
+// Fly refuses it with 412, and so does mudflaps. As on Fly the machine reads
+// starting until it is started again, and the answer is {"ok": true}.
 func (s *Server) restartMachine(w http.ResponseWriter, r *http.Request) {
 	// force_stop is accepted (mudflaps settles instantly regardless).
 	_ = r.URL.Query().Get("force_stop")
-	if _, ok := s.transition(w, r, flaps.StateRestarting, restartable, s.backend.Restart); ok {
-		writeJSON(w, http.StatusOK, struct{}{})
+	if _, ok := s.transition(w, r, flaps.StateStarting, restartable, s.backend.Restart); ok {
+		writeJSON(w, http.StatusOK, struct {
+			OK bool `json:"ok"`
+		}{true})
 	}
 }
 

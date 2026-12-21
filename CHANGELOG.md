@@ -315,7 +315,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   root filesystem, because the stopped container was started again. On Fly a
   stop and a start give a fresh root filesystem, and the volumes keep their
   data; start now removes the stopped container and boots a new one. A
-  suspend and a resume still keep it, as on Fly. `restart` is unchanged.
+  suspend and a resume still keep it, as on Fly.
+- A restart answered `{}` and the machine read `restarting`, a state Fly does
+  not have. As on Fly it now answers `{"ok": true}` and the machine reads
+  `starting` until it is `started` again. Docker backend: a restart kept the
+  root filesystem; as on Fly, it now replaces the container (stopped as
+  `stop_config` says), so only the volumes keep their data.
 
 ## [0.5.0] - 2026-07-16
 

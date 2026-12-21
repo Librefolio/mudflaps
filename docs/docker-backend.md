@@ -91,7 +91,7 @@ A machine's container is built from its config:
 | create | Create the container and start it (`skip_launch`: nothing until the first start). |
 | start | Unpause a suspended one, keeping its root filesystem; otherwise remove the stopped container and create a new one on the same volumes, as Fly gives a machine started again a fresh root filesystem. |
 | stop | Stop it with its stop signal and timeout. |
-| restart | Restart it (`docker restart`: the root filesystem stays; what Fly does there has not been measured). |
+| restart | Stop the container as `stop_config` says and create a new one on the same volumes, as Fly boots a restarted machine with a fresh root filesystem. |
 | suspend | `docker pause`; start resumes it, root filesystem and all. |
 | update | Stop and remove the container, create a new one from the new config on the same volumes, start it (`skip_launch`, or a machine that was not running: no new container until the next start). |
 | destroy | Remove the container forcibly, then reap the machine. |
