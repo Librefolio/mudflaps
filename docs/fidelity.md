@@ -263,6 +263,15 @@ files, reports their real `size` and digest, and restores them byte for byte.
 `volume_size` is taken to be in GB. `auto_backup_enabled` does not take daily
 snapshots.
 
+A volume has no filesystem until a machine first starts with it attached, and
+Fly refuses to snapshot it before that: a volume attached to a machine that
+has never started on it (created with `skip_launch`) answers `400` with
+`invalid_argument: unable to perform backup against uninitialized volume`.
+Once a machine has started on it the volume stays initialized, also after the
+machine is gone. A volume restored from a snapshot counts as initialized, and
+a volume no machine mounts is snapshotted as before: what Fly answers in these
+two cases has not been measured.
+
 `PUT .../extend` with `{size_gb}` grows a volume and answers
 `{needs_restart, volume}`; a size that is not larger than the current one is a
 `400`. `needs_restart` is `true` when the volume is attached to a machine —

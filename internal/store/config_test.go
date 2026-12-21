@@ -159,3 +159,50 @@ func TestVolumeAttachmentFollowsMounts(t *testing.T) {
 		t.Fatalf("vol_b holder after removing m1 = %q, want free", holder("vol_b"))
 	}
 }
+
+// TestVolumeInitializedOnceItsMachineStarts: a volume is initialized when a
+// machine that has it attached is started, not before, and stays so after the
+// machine is gone; a volume the machine does not mount is left alone.
+func TestVolumeInitializedOnceItsMachineStarts(t *testing.T) {
+	s := New()
+	if _, err := s.CreateApp(flaps.App{Name: "demo"}); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+	for _, id := range []string{"vol_a", "vol_b"} {
+		if _, err := s.CreateVolume("demo", flaps.Volume{ID: id}); err != nil {
+			t.Fatalf("CreateVolume: %v", err)
+		}
+	}
+	initialized := func(volID string) bool {
+		t.Helper()
+		v, err := s.GetVolume("demo", volID)
+		if err != nil {
+			t.Fatalf("GetVolume: %v", err)
+		}
+		return v.Initialized
+	}
+	config := &flaps.MachineConfig{Image: "nginx", Mounts: []flaps.MachineMount{{Volume: "vol_a", Path: "/data"}}}
+	if _, err := s.CreateMachine("demo", flaps.Machine{ID: "m1", State: flaps.StateCreated, Config: config}); err != nil {
+		t.Fatalf("CreateMachine: %v", err)
+	}
+	if initialized("vol_a") {
+		t.Fatal("vol_a is initialized before its machine started")
+	}
+	for _, state := range []flaps.MachineState{flaps.StateStarting, flaps.StateStarted} {
+		if err := s.SetMachineState("demo", "m1", state, flaps.MachineEvent{Type: flaps.EventStart}); err != nil {
+			t.Fatalf("SetMachineState %s: %v", state, err)
+		}
+		if got, want := initialized("vol_a"), state == flaps.StateStarted; got != want {
+			t.Fatalf("vol_a initialized with the machine %s = %v, want %v", state, got, want)
+		}
+	}
+	if initialized("vol_b") {
+		t.Fatal("vol_b, which no machine mounts, is initialized")
+	}
+	if err := s.DeleteMachine("demo", "m1"); err != nil {
+		t.Fatalf("DeleteMachine: %v", err)
+	}
+	if !initialized("vol_a") {
+		t.Fatal("vol_a is no longer initialized once its machine is gone")
+	}
+}

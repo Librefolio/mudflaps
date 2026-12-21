@@ -280,6 +280,7 @@ func (s *Store) CreateMachine(app string, m flaps.Machine) (flaps.Machine, error
 	stored := cloneMachine(&m)
 	e.machines[m.ID] = stored
 	e.syncAttachments(stored)
+	e.markInitialized(stored)
 	return *cloneMachine(stored), nil
 }
 
@@ -351,6 +352,7 @@ func (s *Store) UpdateMachine(app, id string, fn func(m *flaps.Machine) error) (
 		return flaps.Machine{}, err
 	}
 	e.syncAttachments(m)
+	e.markInitialized(m)
 	m.HostStatus = before.HostStatus
 	return *cloneMachine(m), nil
 }
@@ -419,6 +421,20 @@ func (e *appEntry) syncAttachments(m *flaps.Machine) {
 			v.AttachedMachine = &machineID
 		case !mounted[volID] && holder == m.ID:
 			v.AttachedMachine = nil
+		}
+	}
+}
+
+// markInitialized marks the volumes attached to m initialized once m is
+// started: on Fly a volume gets its filesystem the first time a machine boots
+// on it, and keeps it. Callers must hold s.mu.
+func (e *appEntry) markInitialized(m *flaps.Machine) {
+	if m.State != flaps.StateStarted {
+		return
+	}
+	for _, v := range e.volumes {
+		if v.AttachedMachine != nil && *v.AttachedMachine == m.ID {
+			v.Initialized = true
 		}
 	}
 }

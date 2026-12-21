@@ -258,6 +258,69 @@ func TestVolumeSnapshots(t *testing.T) {
 	}
 }
 
+// TestSnapshotOfAnUninitializedVolume: a volume attached to a machine that has
+// never started on it (created with skip_launch) has no filesystem, and its
+// snapshot answers 400 as on Fly. Once the machine has started the snapshot is
+// taken, and the volume stays initialized after the machine is gone. A volume
+// restored from a snapshot is initialized from the start.
+func TestSnapshotOfAnUninitializedVolume(t *testing.T) {
+	h := newHarness(t)
+	if code, body := h.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: "demo", OrgSlug: "personal"}, nil); code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", code, body)
+	}
+	launch := func(volID string) flaps.Machine {
+		t.Helper()
+		code, body := h.do(http.MethodPost, "/v1/apps/demo/machines", flaps.CreateMachineRequest{SkipLaunch: true, Config: &flaps.MachineConfig{
+			Image: "nginx", Mounts: []flaps.MachineMount{{Volume: volID, Path: "/data"}},
+		}}, nil)
+		if code != http.StatusOK {
+			t.Fatalf("create machine: %d %s", code, body)
+		}
+		var m flaps.Machine
+		h.mustJSON(body, &m)
+		return m
+	}
+	refused := func(volID string) {
+		t.Helper()
+		code, body := h.do(http.MethodPost, "/v1/apps/demo/volumes/"+volID+"/snapshots", nil, nil)
+		if code != http.StatusBadRequest || !strings.Contains(string(body), "invalid_argument: unable to perform backup against uninitialized volume") {
+			t.Fatalf("snapshot of an uninitialized volume = %d %s, want 400 invalid_argument", code, body)
+		}
+	}
+
+	vol := h.createVolume("demo", flaps.CreateVolumeRequest{Name: "data"})
+	m := launch(vol.ID)
+	refused(vol.ID)
+	h.clk.Advance(time.Hour)
+	refused(vol.ID) // time alone does not initialize it
+	if got := h.snapshots("demo", vol.ID); len(got) != 0 {
+		t.Fatalf("a refused snapshot was recorded: %+v", got)
+	}
+
+	if code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID+"/start", nil, nil); code != http.StatusOK {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	h.clk.Advance(time.Hour)
+	h.snapshot("demo", vol.ID)
+
+	// Initialized for good: a new machine that never starts mounts it.
+	if code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID+"/stop", nil, nil); code != http.StatusOK {
+		t.Fatalf("stop: %d %s", code, body)
+	}
+	h.clk.Advance(time.Hour)
+	if code, body := h.do(http.MethodDelete, "/v1/apps/demo/machines/"+m.ID, nil, nil); code != http.StatusOK {
+		t.Fatalf("destroy: %d %s", code, body)
+	}
+	h.clk.Advance(time.Hour)
+	launch(vol.ID)
+	h.snapshot("demo", vol.ID)
+
+	// A restored volume has the snapshot's filesystem.
+	restored := h.createVolume("demo", map[string]any{"name": "restored", "snapshot_id": h.snapshots("demo", vol.ID)[0].ID})
+	launch(restored.ID)
+	h.snapshot("demo", restored.ID)
+}
+
 // TestMountingAHeldVolumeIsRefused: a machine cannot be created or updated to
 // mount a volume another machine holds; the request answers 412 and changes
 // nothing.

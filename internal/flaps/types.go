@@ -501,6 +501,12 @@ type Volume struct {
 	CreatedAt          string  `json:"created_at"`
 	// HostStatus is the health of the host holding the volume.
 	HostStatus HostStatus `json:"host_status,omitempty"`
+
+	// Initialized says the volume has a filesystem: a machine has started
+	// with it attached, or it was restored from a snapshot. Fly refuses to
+	// snapshot a volume attached to a machine that never started on it.
+	// Internal: not part of the wire contract.
+	Initialized bool `json:"-"`
 }
 
 // Volume defaults Fly applies when a create request leaves them out.

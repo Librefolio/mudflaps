@@ -80,6 +80,8 @@ func (s *Server) createVolume(w http.ResponseWriter, r *http.Request) {
 		AutoBackupEnabled: autoBackup,
 		CreatedAt:         s.clk.Now().UTC().Format(time.RFC3339Nano),
 		HostStatus:        flaps.HostStatusOK,
+		// A volume restored from a snapshot has the snapshot's filesystem.
+		Initialized: req.SnapshotID != nil && *req.SnapshotID != "",
 	}
 	policy := store.UniqueZoneForName // require_unique_zone defaults to true
 	switch {
@@ -186,10 +188,18 @@ func (s *Server) listVolumeSnapshots(w http.ResponseWriter, r *http.Request) {
 // snapshot now, kept for the volume's snapshot_retention days. It answers 200
 // with no body, as the spec does. A backend.Snapshotter copies the data and
 // gives the size and digest; otherwise the snapshot is a record only.
+//
+// A volume attached to a machine that has never started on it has no
+// filesystem yet, and Fly refuses it with 400. Whether Fly refuses a volume no
+// machine mounts is not known; mudflaps takes its snapshot.
 func (s *Server) createVolumeSnapshot(w http.ResponseWriter, r *http.Request) {
 	app, vol := r.PathValue("app"), r.PathValue("vol")
 	v, err := s.store.GetVolume(app, vol)
 	if s.handleVolumeLookup(w, err) || s.handleHostDown(w, checkHost("volume", v.HostStatus)) {
+		return
+	}
+	if v.AttachedMachine != nil && !v.Initialized {
+		s.writeError(w, http.StatusBadRequest, "invalid_argument: unable to perform backup against uninitialized volume")
 		return
 	}
 	now := s.clk.Now()

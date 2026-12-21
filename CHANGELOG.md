@@ -239,6 +239,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new ACME certificate answered `status: "pending"` and no `certificates`
   member. As on Fly, it is now `pending_validation`, with an empty
   `certificates` list.
+- A snapshot of a volume attached to a machine that had never started on it
+  was taken. As on Fly, it now answers `400` (`invalid_argument: unable to
+  perform backup against uninitialized volume`): a volume is initialized once
+  a machine starts with it attached, or when it is restored from a snapshot.
 
 ## [0.5.0] - 2026-07-16
 
