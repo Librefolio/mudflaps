@@ -309,6 +309,14 @@ func TestBackendFailuresAnswer500(t *testing.T) {
 	}
 	rec.setFail(nil)
 
+	// An exec whose executable does not exist is Fly's 412, not a 500.
+	rec.setFail(backend.ErrExecNotFound)
+	code, out = h.do(http.MethodPost, base+"/exec", flaps.MachineExecRequest{Command: []string{"/nonexistent"}}, nil)
+	if code != http.StatusPreconditionFailed || !strings.Contains(string(out), "failed_precondition: exec request failed: No such file or directory (os error 2)") {
+		t.Fatalf("exec of a missing executable = %d %s, want 412", code, out)
+	}
+	rec.setFail(nil)
+
 	// The failed volume create was rolled back; the failed delete kept "keep".
 	_, out = h.do(http.MethodGet, "/v1/apps/demo/volumes", nil, nil)
 	var vols []flaps.Volume

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/intentius/mudflaps/internal/backend"
 	"github.com/intentius/mudflaps/internal/flaps"
 	"github.com/intentius/mudflaps/internal/id"
 	"github.com/intentius/mudflaps/internal/store"
@@ -412,7 +413,22 @@ func (b *Backend) Exec(ctx context.Context, app, machineID string, req flaps.Mac
 	if err != nil {
 		return flaps.ExecResponse{}, err
 	}
+	if in.ExitCode == 127 && len(stderr) == 0 && execNotFound(stdout) {
+		return flaps.ExecResponse{}, backend.ErrExecNotFound
+	}
 	return flaps.ExecResponse{ExitCode: in.ExitCode, Stdout: string(stdout), Stderr: string(stderr)}, nil
+}
+
+// execNotFound recognizes what the daemon writes when an exec's executable
+// does not exist (exit 127): the runtime's start error, on stdout, such as
+// `OCI runtime exec failed: exec failed: unable to start container process:
+// exec: "/x": stat /x: no such file or directory`, or `… executable file not
+// found in $PATH`. A command that runs and exits 127 itself (sh -c with a
+// missing command) writes its own message to stderr instead.
+func execNotFound(stdout []byte) bool {
+	s := string(stdout)
+	return strings.HasPrefix(s, "OCI runtime exec failed:") &&
+		(strings.Contains(s, "no such file or directory") || strings.Contains(s, "executable file not found"))
 }
 
 // Signal sends the signal to the container's main process.

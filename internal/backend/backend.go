@@ -24,11 +24,17 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/intentius/mudflaps/internal/flaps"
 )
+
+// ErrExecNotFound is what Exec returns when the command's executable does not
+// exist in the machine. Fly refuses such an exec with 412 and this message
+// rather than running it.
+var ErrExecNotFound = errors.New("exec request failed: No such file or directory (os error 2)")
 
 // The backends' names, for server.Options.Backend.
 const (
@@ -107,8 +113,9 @@ type Backend interface {
 	// Signal delivers a signal (a validated name such as "SIGTERM") to the
 	// machine's main process.
 	Signal(ctx context.Context, app, machineID, signal string) error
-	// Exec runs a command in the machine and returns its result. The request
-	// is known to name a command.
+	// Exec runs a command in the machine and returns its result, or
+	// ErrExecNotFound when its executable does not exist. The request is known
+	// to name a command.
 	Exec(ctx context.Context, app, machineID string, req flaps.MachineExecRequest) (flaps.ExecResponse, error)
 	// Ps lists the machine's processes.
 	Ps(ctx context.Context, app, machineID string) ([]flaps.ProcessStat, error)

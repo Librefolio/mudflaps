@@ -264,6 +264,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Fly does for a suspended machine, it now answers `412`
   (`failed_precondition: machine not running`) unless the machine is
   `started`.
+- Docker backend: an `exec` whose executable does not exist answered `200`
+  with exit code 127 and the runtime's error on stdout. As on Fly, it now
+  answers `412` with `failed_precondition: exec request failed: No such file
+  or directory (os error 2)`, and the machine stays `started`. A command that
+  runs and exits 127 by itself (a shell that finds no such command) is still
+  an ordinary result.
 - Docker backend: an operation queued on a machine (an update, a restart)
   could run while its app was being deleted, or after its volume was, and
   create a container mounting a volume mudflaps had removed. Docker then

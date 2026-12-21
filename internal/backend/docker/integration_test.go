@@ -18,6 +18,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/intentius/mudflaps/internal/backend"
 	"github.com/intentius/mudflaps/internal/flaps"
 	"github.com/intentius/mudflaps/internal/store"
 )
@@ -244,6 +246,13 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	}
 	if got := execOK(t, b, "m1", "/machine", "exit", "3"); got.ExitCode != 3 {
 		t.Fatalf("exit code = %d, want 3", got.ExitCode)
+	}
+	if got := execOK(t, b, "m1", "/machine", "exit", "127"); got.ExitCode != 127 {
+		t.Fatalf("a command that exits 127 itself: exit code %d, want 127", got.ExitCode)
+	}
+	// An executable that is not there is Fly's 412, not a result.
+	if _, err := b.Exec(ctx, "demo", "m1", flaps.MachineExecRequest{Command: []string{"/nonexistent"}}); !errors.Is(err, backend.ErrExecNotFound) {
+		t.Fatalf("exec of a missing executable: %v, want ErrExecNotFound", err)
 	}
 	execOK(t, b, "m1", "/machine", "write", "/data/kept", "persisted")
 

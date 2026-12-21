@@ -3,12 +3,14 @@ package docker
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/intentius/mudflaps/internal/backend"
 	"github.com/intentius/mudflaps/internal/flaps"
 	"github.com/intentius/mudflaps/internal/store"
 )
@@ -414,6 +416,11 @@ func TestExecSignalPs(t *testing.T) {
 	// As on Fly, the command runs in /, whatever the image's WORKDIR.
 	if got := fd.lastExec().WorkingDir; got != "/" {
 		t.Fatalf("exec working dir = %q, want /", got)
+	}
+	// An executable that is not there is ErrExecNotFound (Fly's 412); a command
+	// that runs and exits 127 by itself is an ordinary result.
+	if _, err := b.Exec(ctx, "demo", "m1", flaps.MachineExecRequest{Command: []string{"/nonexistent"}}); !errors.Is(err, backend.ErrExecNotFound) {
+		t.Fatalf("Exec of a missing executable: %v, want ErrExecNotFound", err)
 	}
 	if _, err := b.Exec(ctx, "demo", "m1", flaps.MachineExecRequest{Cmd: "cat", Stdin: "x"}); err == nil {
 		t.Fatal("Exec with stdin succeeded")

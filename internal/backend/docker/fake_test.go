@@ -594,6 +594,12 @@ func (fd *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/vnd.docker.multiplexed-stream")
 		w.WriteHeader(200)
+		if strings.HasPrefix(e.Cmd[0], "/nonexistent") {
+			// What runc reports, on stdout, for an executable that is not there.
+			_, _ = w.Write(fakeFrame(streamStdout, []byte(`OCI runtime exec failed: exec failed: unable to start container process: exec: "`+e.Cmd[0]+`": stat `+e.Cmd[0]+": no such file or directory\r\n")))
+			e.ExitCode = 127
+			return
+		}
 		_, _ = w.Write(fakeFrame(streamStdout, []byte("ran: "+strings.Join(e.Cmd, " ")+"\n")))
 		if slices.Contains(e.Cmd, "--stderr") {
 			_, _ = w.Write(fakeFrame(streamStderr, []byte("to stderr\n")))

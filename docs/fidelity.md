@@ -88,6 +88,11 @@ the same answer for every other state (`created`, a transient state,
 `stopped`, `suspended`, `failed`), which has not been measured on Fly, and the
 backend never sees the command.
 
+An `exec` whose executable does not exist is refused too: Fly answers `412`
+with `failed_precondition: exec request failed: No such file or directory (os
+error 2)`. The docker backend gives the same answer when the runtime cannot
+find the executable; the memory backend runs nothing, so it cannot tell.
+
 A destroy answers `200 {}`, while the spec's response is `{"ok": true}`.
 mudflaps keeps `{}` on purpose: upstream's `TestResponseShapesMatchFlaps`
 asks for an empty object with no `ok` member. That assertion runs
