@@ -162,6 +162,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   suspended or failed with `412` and a `failed_precondition` message, as Fly
   does, unless the request carries `?force=true` (or `?kill=true`, which
   fly-go sends). It used to destroy a machine in any state.
+- Regions carry fly-go's `deprecated` member. `ams`, deprecated on Fly, is
+  marked so, and a machine or volume created there answers `400` with Fly's
+  message ("Region ams is deprecated and cannot have new resources
+  provisioned. Please consider using an alternate region such as fra").
 - Lists answer in a stable order (apps, secrets, certificates by name;
   machines and volumes by ID; IPs by address) instead of Go's random map
   order.

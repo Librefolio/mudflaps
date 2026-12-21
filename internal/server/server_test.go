@@ -1130,6 +1130,42 @@ func TestResponseShapesMatchFlaps(t *testing.T) {
 	}
 }
 
+// TestDeprecatedRegionTakesNoNewResources: a deprecated region (ams) is marked
+// so in the region list, and a machine or a volume created there answers 400
+// with Fly's message; other regions, unknown ones included, are accepted.
+func TestDeprecatedRegionTakesNoNewResources(t *testing.T) {
+	h := newHarness(t)
+	if code, body := h.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: "demo", OrgSlug: "personal"}, nil); code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", code, body)
+	}
+	_, body := h.do(http.MethodGet, "/v1/platform/regions", nil, nil)
+	var rd flaps.RegionData
+	h.mustJSON(body, &rd)
+	for _, r := range rd.Regions {
+		if r.Deprecated != (r.Code == "ams") {
+			t.Fatalf("region %s deprecated = %v", r.Code, r.Deprecated)
+		}
+	}
+
+	const want = "Region ams is deprecated and cannot have new resources provisioned. Please consider using an alternate region such as fra"
+	for _, c := range []struct {
+		path string
+		body any
+	}{
+		{"/v1/apps/demo/machines", flaps.CreateMachineRequest{Region: "ams", Config: &flaps.MachineConfig{Image: "nginx"}}},
+		{"/v1/apps/demo/volumes", flaps.CreateVolumeRequest{Name: "data", Region: "ams"}},
+	} {
+		code, body := h.do(http.MethodPost, c.path, c.body, nil)
+		if code != http.StatusBadRequest || decodeFlyGoError(t, body).Error != want {
+			t.Fatalf("POST %s in ams = %d %s, want 400 %q", c.path, code, body, want)
+		}
+	}
+	for _, region := range []string{"fra", "nowhere", ""} {
+		h.machineIn("demo", flaps.CreateMachineRequest{Region: region})
+		h.createVolume("demo", flaps.CreateVolumeRequest{Name: "data", Region: region})
+	}
+}
+
 // TestPlatformRegions covers GET /v1/platform/regions (breadth #22).
 func TestPlatformRegions(t *testing.T) {
 	h := newHarness(t)

@@ -49,6 +49,10 @@ func (s *Server) createVolume(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
+	if msg := deprecatedRegion(req.Region); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	size := 1
 	if req.SizeGb != nil {
 		size = *req.SizeGb

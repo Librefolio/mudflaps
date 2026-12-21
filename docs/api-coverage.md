@@ -60,7 +60,7 @@ rather than a misleading success.
 | DELETE | `/v1/apps/{app}/certificates/{hostname}` | Delete a certificate (`204`). |
 | GET | `/v1/orgs/{org}/machines` | Machine overviews across the org's apps, oldest `updated_at` first (paged, `updated_after`). |
 | GET | `/v1/orgs/{org}/volumes` | Volumes across the org's apps, by ID (paged). |
-| GET | `/v1/platform/regions` | List Fly regions (a static, representative set). |
+| GET | `/v1/platform/regions` | List Fly regions (a static, representative set), with `deprecated`. |
 | GET | `/_mudflaps/health` | Version, backend and coverage report (mudflaps-only). |
 | PUT | `/_mudflaps/apps/{app}/machines/{id}/host_status` | Inject a machine's host status (mudflaps-only). |
 | DELETE | `/_mudflaps/apps/{app}/machines/{id}/host_status` | Withdraw it: back to what the backend observes (mudflaps-only). |

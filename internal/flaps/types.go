@@ -649,6 +649,8 @@ type Region struct {
 	Latitude         float32 `json:"latitude,omitempty"`
 	Longitude        float32 `json:"longitude,omitempty"`
 	GatewayAvailable bool    `json:"gateway_available,omitempty"`
+	// Deprecated regions take no new machines or volumes.
+	Deprecated bool `json:"deprecated"`
 }
 
 // RegionData is the GET /v1/platform/regions response.

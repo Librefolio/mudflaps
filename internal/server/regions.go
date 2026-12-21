@@ -1,12 +1,16 @@
 package server
 
-import "github.com/intentius/mudflaps/internal/flaps"
+import (
+	"fmt"
+
+	"github.com/intentius/mudflaps/internal/flaps"
+)
 
 // flyRegions is a static, representative slice of Fly.io regions. It exists so a
 // client (e.g. a lint rule) can validate a machine's region against a real list
 // without a live platform. It is not exhaustive; add codes as needed.
 var flyRegions = []flaps.Region{
-	{Code: "ams", Name: "Amsterdam, Netherlands", GatewayAvailable: true},
+	{Code: "ams", Name: "Amsterdam, Netherlands", GatewayAvailable: true, Deprecated: true},
 	{Code: "atl", Name: "Atlanta, Georgia (US)"},
 	{Code: "bog", Name: "Bogotá, Colombia"},
 	{Code: "bos", Name: "Boston, Massachusetts (US)"},
@@ -31,4 +35,24 @@ var flyRegions = []flaps.Region{
 	{Code: "sjc", Name: "San Jose, California (US)", GatewayAvailable: true},
 	{Code: "syd", Name: "Sydney, Australia", GatewayAvailable: true},
 	{Code: "yyz", Name: "Toronto, Canada", GatewayAvailable: true},
+}
+
+// regionAlternates is the region Fly suggests in place of a deprecated one.
+var regionAlternates = map[string]string{"ams": "fra"}
+
+// deprecatedRegion returns Fly's refusal of a new machine or volume in a
+// deprecated region of flyRegions, or "" for any other region (unknown ones
+// included: mudflaps does not check that a region exists).
+func deprecatedRegion(code string) string {
+	for _, r := range flyRegions {
+		if r.Code != code || !r.Deprecated {
+			continue
+		}
+		msg := fmt.Sprintf("Region %s is deprecated and cannot have new resources provisioned.", code)
+		if alt := regionAlternates[code]; alt != "" {
+			msg += " Please consider using an alternate region such as " + alt
+		}
+		return msg
+	}
+	return ""
 }

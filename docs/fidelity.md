@@ -428,7 +428,13 @@ mudflaps is an API emulator, not a virtualization platform. It does not:
   and stores the image reference you send; the
   [docker backend](docker-backend.md) runs each machine as a container.
 - Provide real networking, private IPs that route, or service load balancing.
-- Enforce quotas, billing, regions, or authentication.
+- Enforce quotas, billing, regions, or authentication. The one region rule it
+  keeps is Fly's refusal of new resources in a deprecated region: `ams`,
+  marked `deprecated` in `GET /v1/platform/regions`, answers a machine or
+  volume create with `400` and Fly's message (`Region ams is deprecated and
+  cannot have new resources provisioned. Please consider using an alternate
+  region such as fra`). Any other region, unknown ones included, is
+  accepted.
 - Persist across restarts; all state is in memory.
 
 These boundaries are intentional. The goal is a faithful model of the API's

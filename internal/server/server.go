@@ -533,6 +533,10 @@ func (s *Server) createMachine(w http.ResponseWriter, r *http.Request) {
 	if s.rejectFutureSecrets(w, app, req.MinSecretsVersion) {
 		return
 	}
+	if msg := deprecatedRegion(req.Region); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	now := s.clk.Now().UTC().Format(time.RFC3339Nano)
 	instance := id.Instance()
 	// A skip_launch machine is created but not booted, so it rests directly in
