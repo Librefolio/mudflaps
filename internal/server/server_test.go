@@ -12,6 +12,7 @@ import (
 
 	"github.com/intentius/mudflaps/internal/clock"
 	"github.com/intentius/mudflaps/internal/flaps"
+	"github.com/intentius/mudflaps/internal/machine"
 )
 
 type harness struct {
@@ -397,6 +398,42 @@ func TestUpdateWithSkipLaunch(t *testing.T) {
 				t.Fatalf("wait %s on the new instance = %d", tc.wantResult, code)
 			}
 		})
+	}
+}
+
+// TestStartWhileReplaced: a machine started while an update with skip_launch
+// still replaces it does not read stopped on the way to started: a client that
+// polls it would take the new version for one that ended at once.
+func TestStartWhileReplaced(t *testing.T) {
+	h := newHarness(t)
+	m := h.createStartedMachine("demo")
+	h.settle("demo", m.ID, "stop", flaps.StateStopped)
+	path := "/v1/apps/demo/machines/" + m.ID
+	var updated flaps.Machine
+	h.ok(http.MethodPost, path, flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:2"}, SkipLaunch: true}, &updated)
+	h.clk.Advance(machine.DefaultDelays().Update / 2)
+	h.ok(http.MethodPost, path+"/start", nil, nil)
+
+	h.clk.Advance(machine.DefaultDelays().Update / 2) // the replacement ends
+	if got := h.getMachine("demo", m.ID); got.State != flaps.StateStarting {
+		t.Fatalf("state once replaced = %s, want starting", got.State)
+	}
+	h.clk.Advance(machine.DefaultDelays().Start)
+	if got := h.getMachine("demo", m.ID); got.State != flaps.StateStarted || got.InstanceID != updated.InstanceID {
+		t.Fatalf("machine in the end = %s at %s, want started at %s", got.State, got.InstanceID, updated.InstanceID)
+	}
+	if got := history(h.events("demo", m.ID, "")); !strings.HasSuffix(got, "promote created flyd, start starting user, start started flyd") {
+		t.Fatalf("events = %s, want the start alone after the promotion", got)
+	}
+
+	// A start the update came after does not count: the machine rests.
+	h.settle("demo", m.ID, "stop", flaps.StateStopped)
+	h.ok(http.MethodPost, path+"/start", nil, nil)
+	h.clk.Advance(machine.DefaultDelays().Start / 2)
+	h.ok(http.MethodPost, path, flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:3"}, SkipLaunch: true}, &updated)
+	h.clk.Advance(time.Hour)
+	if got := h.getMachine("demo", m.ID); got.State != flaps.StateStopped || got.InstanceID != updated.InstanceID {
+		t.Fatalf("machine updated after its start = %s at %s, want stopped at %s", got.State, got.InstanceID, updated.InstanceID)
 	}
 }
 

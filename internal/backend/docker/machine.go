@@ -296,7 +296,8 @@ func (b *Backend) Suspend(app, machineID string) {
 // one is stopped as config.stop_config says and removed, its named volumes
 // stay, and the new one boots on them. Without launch (skip_launch) nothing
 // boots: the machine rests in stopped without a container, and its next start
-// creates one from the new config.
+// creates one from the new config. A start asked for meanwhile is next in the
+// queue, and the machine does not read stopped before it.
 func (b *Backend) Update(app, machineID string, launch bool) {
 	b.enqueue(app, machineID, "update", func(ctx context.Context) error {
 		b.reboots.forget(machineKey(app, machineID))
@@ -309,7 +310,7 @@ func (b *Backend) Update(app, machineID string, launch bool) {
 			return err
 		}
 		if !launch {
-			b.settle(app, machineID, flaps.StateStopped, flaps.EventUpdate)
+			b.record(app, machineID, func(m *flaps.Machine) { m.RestReplaced(b.clk.Now()) })
 			return nil
 		}
 		return b.boot(ctx, app, machineID, flaps.EventUpdate)

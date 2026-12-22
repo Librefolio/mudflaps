@@ -171,6 +171,18 @@ func (m *Machine) AddEvent(ev MachineEvent) {
 	}
 }
 
+// RestReplaced ends the replacement of a machine whose new version its update
+// does not launch: it rests in stopped, with an update event. One that a start
+// was asked for meanwhile stays starting, with no event: it never rested, and
+// that start boots the new version.
+func (m *Machine) RestReplaced(at time.Time) {
+	if m.State == StateStarting {
+		return
+	}
+	m.SetState(StateStopped)
+	m.AddEvent(NewEvent(at, EventUpdate, string(StateStopped), nil))
+}
+
 // lifecycleEvents returns the events of what the machine went through, newest
 // first. A write of its metadata, which may come at any moment, is not one.
 func (m *Machine) lifecycleEvents() []MachineEvent {

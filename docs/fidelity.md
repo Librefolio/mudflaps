@@ -55,6 +55,14 @@ From the other states it boots as before (Fly's behavior there has not been
 measured). A destroyed machine is removed, so a subsequent operation returns
 `404` rather than resurrecting it.
 
+A start is accepted while the machine is still `replacing`; what Fly answers
+there has not been measured. The machine then reads `starting` until the new
+version is `started`, and the replacement records no `update stopped` event:
+that is mudflaps' choice, not a measure. The exception is an update still
+waiting to be promoted (`-update-promote-delay`, or a `min_secrets_version`
+still to come): the start boots the old version, and the promotion then leaves
+the machine `stopped`.
+
 A stop, a suspension and a restart answer `{"ok": true}`, as on Fly. After a
 restart the machine reads `starting` until it is `started` again. On Fly a
 restart boots the machine afresh: its root filesystem is the image's again and
