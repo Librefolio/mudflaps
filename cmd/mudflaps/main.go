@@ -89,7 +89,7 @@ func run() error {
 	createdSettle := flag.String("created-settle-delay", os.Getenv("MUDFLAPS_CREATED_SETTLE_DELAY"),
 		"a machine created with skip_launch moves to stopped this long after its creation, and cannot be started before (a duration; 0s: at once); unset, it stays created")
 	secretsRate := flag.Float64("secrets-version-rate", envFloat("MUDFLAPS_SECRETS_VERSION_RATE", 0),
-		"the secrets version, common to all apps, grows by this many a second on its own, as on Fly (0: only when secrets change)")
+		"the secrets version, common to all apps, grows by this many a second on its own, as on Fly, and an update that asks for a version ahead waits for it (0: only when secrets change)")
 	secretsWait := flag.Duration("secrets-wait", envDuration("MUDFLAPS_SECRETS_WAIT", 0),
 		"a read of the secrets that asks for a min_version not reached yet is held this long before the 500, as on Fly (0: 500 at once)")
 	showVersion := flag.Bool("version", false, "print version and exit")

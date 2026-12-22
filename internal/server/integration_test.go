@@ -34,6 +34,7 @@ import (
 
 	"github.com/intentius/mudflaps/internal/backend"
 	"github.com/intentius/mudflaps/internal/backend/docker"
+	"github.com/intentius/mudflaps/internal/clock"
 	"github.com/intentius/mudflaps/internal/flaps"
 	"github.com/intentius/mudflaps/internal/proxy"
 )
@@ -183,7 +184,7 @@ func startStackWith(t *testing.T, idle time.Duration, mutate func(*docker.Config
 	go func() { _ = srv.Proxy().Serve(ctx, ln); close(done) }()
 	s := &stack{harness: &harness{t: t, ts: ts}, srv: srv, proxy: "http://" + ln.Addr().String(), dataDir: cfg.DataDir}
 	t.Cleanup(func() {
-		for _, app := range []string{"web", "idle", "snap", "down", "skip", "race", "shared"} {
+		for _, app := range []string{"web", "idle", "snap", "down", "skip", "race", "shared", "late"} {
 			s.do(http.MethodDelete, "/v1/apps/"+app, nil, nil)
 		}
 		cancel()
@@ -712,5 +713,40 @@ func TestIntegrationSharedContainers(t *testing.T) {
 	}
 	if in, _ := dc.InspectContainer(ctx, cid); len(in.NetworkSettings.Networks) != 1 {
 		t.Fatalf("shared container after the app went: networks %v, want its own only", in.NetworkSettings.Networks)
+	}
+}
+
+// TestIntegrationUpdateWaitsForItsSecrets: while an update waits for a secrets
+// version still to come, the old container runs on; the new one, once it is
+// there, has the new config and secrets.
+func TestIntegrationUpdateWaitsForItsSecrets(t *testing.T) {
+	s := startStack(t, time.Hour)
+	dc := dockerClient(t)
+	m := s.app("late", "")
+	s.srv.store.MoveSecretsVersion(clock.Real(), 100)
+	ahead := s.setSecret("late", "TOKEN") + 1000 // ten seconds, for a slow machine to look meanwhile
+
+	cfg := `{"image": "` + itImage + `", "env": {"PORT": "8080", "RELEASE": "2"}}`
+	code, body := s.do(http.MethodPost, "/v1/apps/late/machines/"+m.ID,
+		map[string]any{"config": rawJSON(cfg), "min_secrets_version": ahead}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("update: %d %s", code, body)
+	}
+	var updated flaps.Machine
+	s.mustJSON(body, &updated)
+	time.Sleep(time.Second)
+	name := strings.TrimPrefix(itNamespace, "itest-") + "-late-" + m.ID
+	in, err := dc.InspectContainer(t.Context(), name)
+	if err != nil || !in.State.Running || in.Config.Labels[docker.LabelInstance] != m.InstanceID {
+		t.Fatalf("container while the update waits = %+v, %v; want the old one, running", in.State, err)
+	}
+	if got := s.getMachine("late", m.ID); got.State != flaps.StateReplacing || got.InstanceID != m.InstanceID {
+		t.Fatalf("machine while the update waits = %s at %s, want replacing at %s", got.State, got.InstanceID, m.InstanceID)
+	}
+	if got := s.waitFor("late", m.ID, flaps.StateStarted); got.InstanceID != updated.InstanceID {
+		t.Fatalf("started at %s, want the update's %s", got.InstanceID, updated.InstanceID)
+	}
+	if out := s.exec("late", m.ID, "env", "RELEASE") + s.exec("late", m.ID, "env", "TOKEN"); out != "2\nx\n" {
+		t.Fatalf("RELEASE and TOKEN after the update = %q, want the new ones", out)
 	}
 }
