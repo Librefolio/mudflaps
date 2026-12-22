@@ -571,3 +571,38 @@ func TestStopOptions(t *testing.T) {
 		fd.mu.Unlock()
 	}
 }
+
+// TestStartWhileReplaced: a start asked while an update that launches nothing
+// replaces the container keeps the machine starting, and boots the new version.
+func TestStartWhileReplaced(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.images["app:1"], fd.images["app:2"] = true, true
+	b, st := openBackend(t, fd)
+	startedMachine(t, fd, b, st, "m1", "")
+
+	asked := make(chan struct{})
+	b.jobs.run(machineKey("demo", "m1"), func() { <-asked })
+	if _, err := st.UpdateMachine("demo", "m1", func(m *flaps.Machine) error {
+		m.State, m.Config.Image = flaps.StateReplacing, "app:2"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.Update("demo", "m1", false)
+	var replaced flaps.Machine
+	b.jobs.run(machineKey("demo", "m1"), func() { replaced, _ = st.GetMachine("demo", "m1") })
+	ask(t, st, "m1", flaps.EventStart, flaps.StateStarting)
+	b.Start("demo", "m1")
+	close(asked)
+
+	m := waitState(t, st, "m1", flaps.StateStarted)
+	if replaced.State != flaps.StateStarting {
+		t.Fatalf("state once replaced = %s, want starting", replaced.State)
+	}
+	if got := history(m); got != "start started, start asked, start started" {
+		t.Fatalf("events = %s, want the two starts alone", got)
+	}
+	if got := fd.container("mf-demo-m1").Spec.Image; got != "app:2" {
+		t.Fatalf("image = %s, want the update's", got)
+	}
+}

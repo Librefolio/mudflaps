@@ -320,6 +320,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   machine's state. As on Fly, it now boots it only if the machine was running:
   a machine that is `created`, `stopped` or `suspended` is replaced and rests
   in `stopped` with the new version, and a `start` boots it.
+- A machine started while an update that does not boot it was still replacing it
+  read `stopped` for a moment before `started`, on both backends, so a client
+  that polled it took the new version for one that had ended. It now reads
+  `starting` until it is `started`, with no `update stopped` event.
 - Docker backend: deleting an app right after destroying one of its machines
   with `force` answered `500`, because the daemon was still removing the
   machine's container and refused a second removal (`409`, "removal … already
