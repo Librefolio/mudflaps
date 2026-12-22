@@ -50,20 +50,21 @@ func TestWatchSettlesExits(t *testing.T) {
 			t.Fatalf("%s events = %+v, want exit/%s first", c.id, m.Events, c.want)
 		}
 		want := flaps.ExitEvent{GuestSignal: -1, ExitCode: c.exitCode, Signal: -1, OOMKilled: c.oom, ExitedAt: "2025-03-04T05:06:07.089Z"}
-		if req := m.Events[0].Request; req == nil || req.RestartCount != 0 || req.ExitEvent == nil || *req.ExitEvent != want {
+		if req := m.Events[0].Request; req == nil || *req.RestartCount != 0 || req.ExitEvent == nil || *req.ExitEvent != want {
 			t.Fatalf("%s exit = %+v, want %+v", c.id, req, want)
 		}
 	}
 }
 
-// A stop mudflaps asked for is not mistaken for an exit.
+// A stop mudflaps asked for is not mistaken for a process that ended on its own:
+// it has one exit, which says so, and the restart policy does nothing.
 func TestWatchIgnoresOwnStops(t *testing.T) {
 	fd := newFakeDaemon(t)
 	fd.images["app:1"] = true
 	b, st := openBackend(t, fd)
 
 	startedMachine(t, fd, b, st, "stopped", `, "restart": {"policy": "always"}`)
-	setState(t, st, "stopped", flaps.StateStopping)
+	ask(t, st, "stopped", flaps.EventStop, flaps.StateStopping)
 	b.Stop("demo", "stopped")
 	waitState(t, st, "stopped", flaps.StateStopped)
 
@@ -72,8 +73,13 @@ func TestWatchIgnoresOwnStops(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := st.GetMachine("demo", "stopped"); m.State != flaps.StateStopped || m.Events[0].Type != flaps.EventStop {
-		t.Fatalf("stopped machine = %s %+v, want stopped by a stop event", m.State, m.Events)
+	m, _ := st.GetMachine("demo", "stopped")
+	if got := history(m); m.State != flaps.StateStopped || got != "start started, stop asked, exit stopped" {
+		t.Fatalf("stopped machine = %s %s, want stopped with one exit", m.State, got)
+	}
+	want := flaps.ExitEvent{RequestedStop: true, GuestSignal: -1, ExitCode: 143, Signal: -1, ExitedAt: "2025-03-04T05:06:07.089Z"}
+	if req := m.Events[0].Request; req == nil || *req.ExitEvent != want || *req.RestartCount != 0 {
+		t.Fatalf("exit = %+v, want %+v", req, want)
 	}
 }
 

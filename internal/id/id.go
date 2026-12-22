@@ -5,6 +5,7 @@ package id
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 )
 
 // crockford is the uppercase alphabet used for instance IDs. It mirrors the
@@ -28,6 +29,30 @@ func Instance() string {
 	out := make([]byte, 26)
 	for i := range b {
 		out[i] = crockford[int(b[i])%len(crockford)]
+	}
+	return string(out)
+}
+
+// Event returns the identifier of a machine event recorded at ms, in Unix
+// milliseconds: a ULID, as Fly's are, which sorts by time. If after, the
+// previous event's, is of the same millisecond, it is the next one after it.
+func Event(ms int64, after string) string {
+	const timeLen = 10
+	out := []byte(Instance())
+	for i := timeLen - 1; i >= 0; i-- {
+		out[i] = crockford[ms&31]
+		ms >>= 5
+	}
+	if len(after) != len(out) || after[:timeLen] != string(out[:timeLen]) {
+		return string(out)
+	}
+	copy(out, after)
+	for i := len(out) - 1; i >= timeLen; i-- {
+		if n := strings.IndexByte(crockford, out[i]); n < len(crockford)-1 {
+			out[i] = crockford[n+1]
+			break
+		}
+		out[i] = crockford[0]
 	}
 	return string(out)
 }

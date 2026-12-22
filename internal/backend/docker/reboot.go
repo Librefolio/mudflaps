@@ -86,11 +86,17 @@ func (st *rebootState) pause(ran time.Duration) {
 }
 
 // forget drops what is known of a machine, with the pause under way: an
-// operation has taken it over.
-func (r *reboots) forget(key string) {
+// operation has taken it over. It returns how many times the policy had started
+// the machine again.
+func (r *reboots) forget(key string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	count := 0
+	if st := r.byMachine[key]; st != nil {
+		count = st.count
+	}
 	r.drop(key)
+	return count
 }
 
 // forgetApp forgets every machine of an app.

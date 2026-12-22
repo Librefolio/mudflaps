@@ -412,10 +412,7 @@ func (s *Store) MoveMachineState(app, id string, from, to flaps.MachineState, ev
 }
 
 func settleIn(m *flaps.Machine, state flaps.MachineState, ev flaps.MachineEvent) {
-	m.State = state
-	if n := len(m.Versions); n > 0 {
-		m.Versions[n-1].State = state
-	}
+	m.SetState(state)
 	ev.Status = string(state)
 	m.AddEvent(ev)
 }
@@ -560,10 +557,8 @@ func cloneMachine(m *flaps.Machine) *flaps.Machine {
 			continue
 		}
 		req := *ev.Request
-		if req.ExitEvent != nil {
-			exit := *req.ExitEvent
-			req.ExitEvent = &exit
-		}
+		req.ExitEvent = clonePtr(req.ExitEvent)
+		req.RestartCount = clonePtr(req.RestartCount)
 		c.Events[i].Request = &req
 	}
 	if m.MinSecretsVersion != nil {
@@ -572,6 +567,7 @@ func cloneMachine(m *flaps.Machine) *flaps.Machine {
 	}
 	if m.Pending != nil {
 		p := *m.Pending
+		p.Launch = slices.Clone(p.Launch)
 		p.Request.Config = cloneMachine(&flaps.Machine{Config: p.Request.Config}).Config
 		if v := p.Request.MinSecretsVersion; v != nil {
 			msv := *v
@@ -580,6 +576,14 @@ func cloneMachine(m *flaps.Machine) *flaps.Machine {
 		c.Pending = &p
 	}
 	return &c
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // clonePorts deep-copies a service's ports, including each port's Handlers

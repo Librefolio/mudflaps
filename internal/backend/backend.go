@@ -13,13 +13,13 @@
 // real workloads implements the same interface.
 //
 // A backend settles a machine with store.SetMachineState, which also records
-// the machine event (flaps.MachineEvent: the operation as Type — launch,
-// start, stop, restart, suspend, update, or exit for a process that ended on
-// its own — and the resulting state as Status); the memory backend records the
-// same events with Machine.AddEvent inside its own store update. Both backends
-// thus report the same history. The secret values a machine runs with, for a
-// backend that injects them, come from store.SecretValues: those the app had
-// when the machine's version was made, or none with skip_secrets.
+// the machine event (flaps.MachineEvent), or in a store update of its own, with
+// Machine.AddEvent. The events are Fly's: the server records what the API asks
+// of a machine, a backend what then happens to it — the exit of its process,
+// its boots, its suspension. Both backends thus report the same history. The
+// secret values a machine runs with, for a backend that injects them, come from
+// store.SecretValues: those the app had when the machine's version was made, or
+// none with skip_secrets.
 package backend
 
 import (

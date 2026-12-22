@@ -258,9 +258,17 @@ func (s *stack) lifecycle(app, id, op string, rest flaps.MachineState) {
 	s.waitFor(app, id, rest)
 }
 
-func countEvents(m flaps.Machine, typ string) int {
+// countEvents counts the events of a type of the machine's current version.
+func (s *stack) countEvents(app, id, typ string) int {
+	s.t.Helper()
+	code, body := s.do(http.MethodGet, "/v1/apps/"+app+"/machines/"+id+"/events?limit=50", nil, nil)
+	if code != http.StatusOK {
+		s.t.Fatalf("events: %d %s", code, body)
+	}
+	var events []flaps.MachineEvent
+	s.mustJSON(body, &events)
 	n := 0
-	for _, ev := range m.Events {
+	for _, ev := range events {
 		if ev.Type == typ {
 			n++
 		}
@@ -297,7 +305,7 @@ func TestIntegrationProxy(t *testing.T) {
 
 	// Concurrent requests to a stopped machine start it once.
 	s.lifecycle("web", m.ID, "stop", flaps.StateStopped)
-	before := countEvents(s.waitFor("web", m.ID, flaps.StateStopped), flaps.EventStart)
+	before := s.countEvents("web", m.ID, flaps.EventStart)
 	var wg sync.WaitGroup
 	failures := make(chan string, 10)
 	for range 10 {
@@ -314,7 +322,8 @@ func TestIntegrationProxy(t *testing.T) {
 	for f := range failures {
 		t.Fatalf("a concurrent request during the wake: %s", f)
 	}
-	if after := countEvents(s.waitFor("web", m.ID, flaps.StateStarted), flaps.EventStart); after != before+1 {
+	s.waitFor("web", m.ID, flaps.StateStarted)
+	if after := s.countEvents("web", m.ID, flaps.EventStart); after != before+1 {
 		t.Fatalf("start events went from %d to %d, want exactly one more", before, after)
 	}
 
@@ -346,8 +355,8 @@ func TestIntegrationAutostop(t *testing.T) {
 	}
 	// Two passes (first notice, then a full idle period) at most.
 	got := s.waitFor("idle", m.ID, flaps.StateSuspended)
-	if got.Events[0].Type != flaps.EventSuspend {
-		t.Fatalf("events = %+v, want a suspend first", got.Events)
+	if got.Events[0].Type != flaps.EventSuspension {
+		t.Fatalf("events = %+v, want a suspension first", got.Events)
 	}
 	if code, body := s.via("idle", "/"); code != 200 || !strings.Contains(body, m.ID) {
 		t.Fatalf("request after autostop = %d %q", code, body)
@@ -596,7 +605,7 @@ func TestIntegrationUpdateSkipLaunch(t *testing.T) {
 	var updated flaps.Machine
 	s.mustJSON(body, &updated)
 	got := s.waitFor("skip", m.ID, flaps.StateStopped)
-	if got.InstanceID != updated.InstanceID || countEvents(got, flaps.EventLaunch) != 1 {
+	if got.InstanceID != updated.InstanceID || s.countEvents("skip", m.ID, flaps.EventStart) != 0 {
 		t.Fatalf("after the update: instance %s (want %s), events %+v", got.InstanceID, updated.InstanceID, got.Events)
 	}
 	prefix := strings.TrimPrefix(itNamespace, "itest-") + "-"

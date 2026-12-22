@@ -60,6 +60,19 @@ func setState(t *testing.T, st *store.Store, id string, state flaps.MachineState
 	}
 }
 
+// ask puts a machine in the transient state of an operation and records the
+// request, as the server does before it calls the backend.
+func ask(t *testing.T, st *store.Store, id, eventType string, state flaps.MachineState) {
+	t.Helper()
+	if _, err := st.UpdateMachine("demo", id, func(m *flaps.Machine) error {
+		m.State = state
+		m.AddEvent(flaps.RequestEvent(time.Now(), eventType, "asked", nil))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCreateBuildsTheContainer(t *testing.T) {
 	fd := newFakeDaemon(t)
 	fd.pullable["registry.example/app:1"] = true
@@ -88,8 +101,8 @@ func TestCreateBuildsTheContainer(t *testing.T) {
 
 	b.Create("demo", "m1")
 	m := waitState(t, st, "m1", flaps.StateStarted)
-	if len(m.Events) == 0 || m.Events[0].Type != flaps.EventLaunch || m.Events[0].Status != "started" {
-		t.Fatalf("events = %+v, want launch/started", m.Events)
+	if got := history(m); got != "start started" {
+		t.Fatalf("events = %s, want start started", got)
 	}
 
 	c := fd.container("mf-demo-m1")
@@ -297,11 +310,15 @@ func TestLifecycle(t *testing.T) {
 	}
 
 	// A restart replaces the container, for a fresh root filesystem.
-	setState(t, st, "m1", flaps.StateStarting)
+	ask(t, st, "m1", flaps.EventRestart, flaps.StateStarting)
 	b.Restart("demo", "m1")
 	m := waitState(t, st, "m1", flaps.StateStarted)
-	if m.Events[0].Type != flaps.EventRestart {
-		t.Fatalf("events = %+v, want restart first", m.Events)
+	if got := history(m); !strings.HasSuffix(got, "suspension suspended, start started, restart asked, exit stopped, restart starting, start started") {
+		t.Fatalf("events = %s, want the resume, then the exit and the boot of the restart", got)
+	}
+	want := flaps.ExitEvent{RequestedStop: true, GuestSignal: -1, ExitCode: 143, Signal: -1, ExitedAt: "2025-03-04T05:06:07.089Z"}
+	if req := m.Events[2].Request; req == nil || *req.ExitEvent != want || *req.RestartCount != 0 {
+		t.Fatalf("exit of the restart = %+v, want %+v", req, want)
 	}
 	if c := fd.container("mf-demo-m1"); c.ID == suspendedID || !c.State.Running {
 		t.Fatal("restart kept the container")
@@ -319,8 +336,8 @@ func TestLifecycle(t *testing.T) {
 	b.Update("demo", "m1", true)
 	m = waitState(t, st, "m1", flaps.StateStarted)
 	c := fd.container("mf-demo-m1")
-	if c.ID == oldID || c.Spec.Image != "app:2" || !c.State.Running || m.Events[0].Type != flaps.EventUpdate {
-		t.Fatalf("after update: container %+v, events %+v", c, m.Events)
+	if c.ID == oldID || c.Spec.Image != "app:2" || !c.State.Running || !strings.HasSuffix(history(m), ", start started, start started") {
+		t.Fatalf("after update: container %+v, events %s", c, history(m))
 	}
 
 	// update without launch (skip_launch): the old container goes, no new one
@@ -453,16 +470,14 @@ func TestOperationsKeepTheirOrder(t *testing.T) {
 	b.Stop("demo", "m1")
 	b.Start("demo", "m1")
 	b.Stop("demo", "m1")
-	if err := b.Close(); err != nil { // waits for the queue
-		t.Fatal(err)
+	var m flaps.Machine
+	for deadline := time.Now().Add(settleTimeout); len(m.Events) < 4; time.Sleep(time.Millisecond) {
+		if m, _ = st.GetMachine("demo", "m1"); time.Now().After(deadline) {
+			break
+		}
 	}
-	m, _ := st.GetMachine("demo", "m1")
-	var types []string
-	for _, ev := range slices.Backward(m.Events) {
-		types = append(types, ev.Type)
-	}
-	if m.State != flaps.StateStopped || !slices.Equal(types, []string{"launch", "stop", "start", "stop"}) {
-		t.Fatalf("state %s, events %v; want stopped after launch, stop, start, stop", m.State, types)
+	if got := history(m); m.State != flaps.StateStopped || got != "start started, exit stopped, start started, exit stopped" {
+		t.Fatalf("state %s, events %s; want stopped after two boots and two exits", m.State, got)
 	}
 }
 

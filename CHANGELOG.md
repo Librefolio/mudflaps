@@ -72,15 +72,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `nonce` in the create response. `checks` report the config's checks
   (`config.checks` by name, service checks as `servicecheck-NN-<type>-<port>`),
   `passing` while the machine is started and `warning` otherwise.
-- Machine `events`: each settled operation records an event (`launch`,
-  `start`, `stop`, `restart`, `suspend`, `update`; `exit` for a process that
-  ended on its own), newest first and at most 20, with the resulting state as
-  `status`. An `exit` carries its detail in `request`, as on Fly: exit code, OOM
-  kill, time, whether the restart policy starts the machine again, and how many
-  times it already had.
+- Machine `events`, with Fly's types, statuses, sources, order and `request`:
+  what the API asks of a machine and what then happens to it, from `launch
+  pending` to the `exit` of its process, which says whether a stop was asked
+  for, the exit code, OOM kill and time, whether the restart policy starts the
+  machine again, and how many times it already had. As on Fly, a machine read
+  carries the newest 5 of its current version.
 - `GET /v1/apps/{app}/machines/{id}/events` lists a machine's events, newest
-  first: 20 by default, up to 50 with `limit`. As on Fly, only those of the
-  machine's current version, so an update starts the list anew.
+  first: 20 by default, up to 50 with `limit`, those of its current version.
 - `min_secrets_version` and `skip_secrets` on machine create and update; a
   `min_secrets_version` newer than the app's secrets version answers `412`.
 - The `docker` backend (`-backend docker` / `MUDFLAPS_BACKEND=docker`): machines
@@ -291,7 +290,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unable to restart machine, not currently started or stopped`).
 - An update ignored `skip_launch` and always booted the new version. With
   `skip_launch` the new version is recorded without booting: the machine goes
-  through `replacing` and rests in `stopped` (an `update` event, no `launch`),
+  through `replacing` and rests in `stopped` (an `update` event, no `start`),
   or stays `created` if it never booted. This holds for both backends.
 - An update without `skip_launch` booted the new version whatever the
   machine's state. As on Fly, it now boots it only if the machine was running:

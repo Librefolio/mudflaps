@@ -67,9 +67,9 @@ func TestMemoryResourceOpsSucceed(t *testing.T) {
 	}
 }
 
-// TestAdvancerRecordsEvents: each settled transition records an event (newest
-// first) with the operation, the resulting state and the clock's time; the
-// intermediate creating -> starting step records none.
+// TestAdvancerRecordsEvents: a boot records its start and a stop the exit it
+// asked for (newest first), with the clock's time; the intermediate creating ->
+// starting step records none.
 func TestAdvancerRecordsEvents(t *testing.T) {
 	s, clk, a := newFixture(t)
 	seed(t, s)
@@ -85,7 +85,7 @@ func TestAdvancerRecordsEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMachine: %v", err)
 	}
-	want := []struct{ typ, status string }{{flaps.EventStop, "stopped"}, {flaps.EventLaunch, "started"}}
+	want := []struct{ typ, status string }{{flaps.EventExit, "stopped"}, {flaps.EventStart, "started"}}
 	if len(m.Events) != len(want) {
 		t.Fatalf("events = %+v, want %v", m.Events, want)
 	}

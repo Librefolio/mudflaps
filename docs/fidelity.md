@@ -278,33 +278,55 @@ reported, and `output` is empty.
 
 ## Machine events
 
-A machine carries its recent `events`, newest first and at most 20, those of
-earlier versions included; Fly shows the newest 5, of the current version only
-(measured 2026-12-22).
+A machine carries its newest 5 `events`, newest first, and only those of its
+current version, as on Fly (measured 2026-12-22): an update starts them anew.
 
 `GET …/machines/{id}/events` lists more of them: 20 unless `?limit=` asks for up
 to 50, the most a machine keeps (a higher limit counts as 50, anything but a
 positive number answers `400`: what Fly does with either has not been measured).
-As on Fly, it lists only the events of the machine's current version, so an
-update starts the list anew: empty in mudflaps until the update settles, while
-Fly's new version has its `launch` events from the start.
 
-The backend records an event each time an operation settles: `launch`, `start`,
-`stop`, `restart`, `suspend` or `update`, with the resulting state as
-`status`, `flyd` as `source` and a millisecond `timestamp`; a backend that runs
-real workloads also records `exit` when a machine's process ends on its own.
-The intermediate states (`starting` during a create) and the requests
-themselves (Fly's `user`-sourced events) are not recorded.
+The events are the ones Fly records, captured on 2026-12-18, 2026-12-21 and
+2026-12-22, with its types, statuses, sources and order. The API's requests have
+`user` as `source`, also when the machine itself asks, through `/.fly/api`; what
+happens to the machine has `flyd`:
 
-An `exit` carries Fly's `request`, but for its `rootfs_usage`: `exit_event`
-(`exit_code`, `oom_killed`, `exited_at`, `requested_stop`, always `false` here
-because a stop the API asked for records no `exit` yet, and `restarting`,
-whether the restart policy starts the machine again) and `restart_count`. If the
-policy does start it again, the events that follow are Fly's: `exit` `stopped`,
-`restart` `starting`, `start` `started`. The state read during that pause is
-`stopped`, the status of its event; the state itself has not been captured. Nor
-has the count of a first exit: here `restart_count` is how many times the policy
-had already started the machine, so `0` at first.
+| Operation | Events, oldest first (`type` `status`; *user* in italics) |
+|---|---|
+| Create | `launch pending`, `promote pending`, *`launch created`*, then `start started` |
+| Create with `skip_launch` | the same three, then `update stopped` if it settles in `stopped` (`-created-settle-delay`) |
+| Update, on the old version | *`update replacing`*, seen only while an update takes time (`-update-promote-delay`) |
+| Update, on the new version | `launch pending`, *`launch created`*, `promote created`, then `start started`, or `update stopped` if it does not boot |
+| Start, or resume | *`start starting`*, `start started` |
+| Stop | *`stop stopping`*, `exit stopped` |
+| Restart | *`restart stopping`*, `exit stopped`, `restart starting`, `start started` |
+| Suspend | *`suspension suspending`*, `suspension suspended` |
+| The process ends and the restart policy starts it again | `exit stopped`, `restart starting`, `start started` |
+
+An event's `id` is a ULID: events sort by it as they were recorded, also within
+one millisecond. `request` has Fly's members, but for `rootfs_usage`:
+
+- an `exit` has `exit_event` (`exit_code`, `oom_killed`, `exited_at`,
+  `requested_stop`, `true` when a stop or a restart ended the process, and
+  `restarting`, whether the restart policy starts the machine again) and
+  `restart_count`. The memory backend's processes always end with code `0`; the
+  Docker backend's with their container's;
+- `promote` has `previous_version`, `update replacing` has `new_version`, `stop`
+  has an empty `reason`, and `start started` has nothing in it.
+
+Not measured on Fly, and so mudflaps' own:
+
+- a start, stop or suspension that the proxy decides (autostart, autostop)
+  records only what then happens, not the request, whose source is not known;
+  the `exit` of such a stop has no `request`;
+- a machine that cannot boot (its image cannot be pulled) records the operation
+  with the status `failed`: `launch failed`, `start failed`, `restart failed` or
+  `update failed`. So does a process that ends when no restart policy starts it
+  again, if it crashed: `exit failed`;
+- a stop or a restart of a machine that is not running records no `exit`;
+- `restart_count` is how many times the policy had already started the machine,
+  so `0` at a first exit;
+- the state read while the machine waits for its restart policy is `stopped`, the
+  status of its `exit`.
 
 ## Apps
 

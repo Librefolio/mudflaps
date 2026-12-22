@@ -64,6 +64,13 @@ func TestProxyController(t *testing.T) {
 		t.Fatalf("state = %s, want stopped", state())
 	}
 
+	// Its requests are not recorded, nor the detail of the exit, because Fly's
+	// are not known; what happens to the machine is.
+	events := h.events("demo", m.ID, "")
+	if got, want := history(events), createdHistory+", start started flyd, suspension suspended flyd, start started flyd, exit stopped flyd"; got != want || events[0].Request != nil {
+		t.Fatalf("events = %s (exit %+v), want %s", got, events[0].Request, want)
+	}
+
 	want := []string{"Create " + key, "Suspend " + key, "Start " + key, "Stop " + key}
 	if got := rec.log(); !slices.Equal(got[1:], want) { // got[0] is CreateApp
 		t.Fatalf("backend calls = %v, want %v", got, want)
