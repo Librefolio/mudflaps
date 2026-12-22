@@ -247,8 +247,18 @@ reported, and `output` is empty.
 
 ## Machine events
 
-A machine reports its recent `events`, newest first and at most 20. The
-backend records one each time an operation settles: `launch`, `start`,
+A machine carries its recent `events`, newest first and at most 20, those of
+earlier versions included; Fly shows the newest 5, of the current version only
+(measured 2026-12-22).
+
+`GET …/machines/{id}/events` lists more of them: 20 unless `?limit=` asks for up
+to 50, the most a machine keeps (a higher limit counts as 50, anything but a
+positive number answers `400`: what Fly does with either has not been measured).
+As on Fly, it lists only the events of the machine's current version, so an
+update starts the list anew: empty in mudflaps until the update settles, while
+Fly's new version has its `launch` events from the start.
+
+The backend records an event each time an operation settles: `launch`, `start`,
 `stop`, `restart`, `suspend` or `update`, with the resulting state as
 `status`, `flyd` as `source` and a millisecond `timestamp`; a backend that runs
 real workloads also records `exit` when a machine's process ends on its own.
