@@ -20,6 +20,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   new secrets version. As on Fly, its answer lists only the secrets it named
   (those it set with their values, in clear) and carries the version twice,
   as `version` and `Version`.
+- `?min_version=` on the reads of an app's secrets (the list and a single one),
+  which was ignored: a version not reached yet is waited for up to
+  `-secrets-wait` (`MUDFLAPS_SECRETS_WAIT`, a Go duration; unset or `0`, not at
+  all), then answers `500` with `unavailable: 502 Bad Gateway`, as on Fly.
+- `-secrets-version-rate` (`MUDFLAPS_SECRETS_VERSION_RATE`): the secrets version
+  grows by this many a second on its own, as on Fly (about 8 there). Unset or
+  `0`, it moves only when secrets change.
 - `PUT /v1/apps/{app}/volumes/{vol}/extend` grows a volume (never shrinks it,
   `400` otherwise) and answers `{needs_restart, volume}`; as on Fly,
   `needs_restart` is set when the volume is attached to a machine that is not
@@ -341,6 +348,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Docker backend: an exit during a short restart of the daemon went unnoticed,
   and the machine read `started` with nothing running. Every started machine is
   now checked when the daemon's event stream opens again.
+- Each app counted its secrets versions from its own zero. As on Fly, all apps
+  now share one count, so an app deleted and created again does not go back.
 - A restart answered `{}` and the machine read `restarting`, a state Fly does
   not have. As on Fly it now answers `{"ok": true}` and the machine reads
   `starting` until it is `started` again. Docker backend: a restart kept the

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -141,6 +142,14 @@ type Options struct {
 	// as Fly does, and a start of a created machine is then refused with 412.
 	// Unset, such a machine stays created and a start boots it.
 	CreatedSettleDelay *time.Duration
+	// SecretsVersionRate makes the secrets version, which all apps share, grow
+	// by this many a second besides the one of each change, as on Fly (about 8
+	// there). Zero (the default) moves it only with the changes.
+	SecretsVersionRate float64
+	// SecretsWait holds a read of the secrets that asks for a min_version not
+	// reached yet for up to this long before it gives up, as Fly does (29 s
+	// there). Zero (the default) gives up at once.
+	SecretsWait time.Duration
 }
 
 // Server holds the mudflaps state and serves the API.
@@ -165,6 +174,7 @@ type Server struct {
 	mux            *http.ServeMux
 	// createdSettleDelay is Options.CreatedSettleDelay: nil never settles.
 	createdSettleDelay *time.Duration
+	secretsWait        time.Duration // Options.SecretsWait
 }
 
 // backendNames lists the backends Open accepts, the default first.
@@ -192,6 +202,15 @@ func Open(opts Options) (*Server, error) {
 	st := store.New()
 	if opts.SnapshotDelay < 0 {
 		return nil, fmt.Errorf("negative snapshot delay %s", opts.SnapshotDelay)
+	}
+	if r := opts.SecretsVersionRate; !(r >= 0) || math.IsInf(r, 1) {
+		return nil, fmt.Errorf("invalid secrets version rate %v", r)
+	}
+	if opts.SecretsVersionRate > 0 {
+		st.MoveSecretsVersion(opts.Clock, opts.SecretsVersionRate)
+	}
+	if opts.SecretsWait < 0 {
+		return nil, fmt.Errorf("negative secrets wait %s", opts.SecretsWait)
 	}
 	var be backend.Backend
 	switch opts.Backend {
@@ -322,6 +341,7 @@ func newServer(opts Options, st *store.Store, be backend.Backend) *Server {
 	s.volumeDestroyDelay = opts.VolumeDestroyDelay
 	s.routes()
 	s.snapshotDelay = opts.SnapshotDelay
+	s.secretsWait = opts.SecretsWait
 	return s
 }
 
@@ -1525,9 +1545,8 @@ func (s *Server) touch(app, mID string) {
 }
 
 // rejectFutureSecrets writes a 412 failed_precondition, and reports true, when
-// a create or update asks for a secrets version newer than the app's: the
-// machine could never run with it. mudflaps applies secrets at once, so any
-// version the API has returned is satisfied.
+// a create or update asks for a secrets version not reached yet. mudflaps
+// applies secrets at once, so any version the API has returned is satisfied.
 func (s *Server) rejectFutureSecrets(w http.ResponseWriter, app string, minVersion *uint64) bool {
 	if minVersion == nil {
 		return false
@@ -1537,7 +1556,7 @@ func (s *Server) rejectFutureSecrets(w http.ResponseWriter, app string, minVersi
 		return false
 	}
 	s.writeError(w, http.StatusPreconditionFailed, fmt.Sprintf(
-		"failed_precondition: min_secrets_version %d is newer than the app's secrets version %d", *minVersion, current))
+		"failed_precondition: min_secrets_version %d is newer than the secrets version %d", *minVersion, current))
 	return true
 }
 

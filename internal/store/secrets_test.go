@@ -4,7 +4,9 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"time"
 
+	"github.com/intentius/mudflaps/internal/clock"
 	"github.com/intentius/mudflaps/internal/flaps"
 )
 
@@ -171,4 +173,78 @@ func TestMoveMachineState(t *testing.T) {
 	if err := s.MoveMachineState("demo", "gone", flaps.StateStarted, flaps.StateStopped, exit); !errors.Is(err, ErrMachineNotFound) {
 		t.Fatalf("move of a missing machine = %v", err)
 	}
+}
+
+// TestSecretsVersionIsShared: all apps share one secrets version, each change
+// moving it by one, and it survives an app deleted and created again.
+func TestSecretsVersionIsShared(t *testing.T) {
+	s := New()
+	for _, app := range []string{"a", "b"} {
+		if _, err := s.CreateApp(flaps.App{Name: app}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := func(app string) uint64 {
+		t.Helper()
+		_, v, err := s.SetSecret(app, "TOKEN", "x", "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if first, other, again := set("a"), set("b"), set("a"); other != first+1 || again != first+2 {
+		t.Fatalf("versions = %d, %d, %d; want one count for both apps", first, other, again)
+	}
+	x := "x"
+	if _, v, err := s.UpdateSecrets("b", map[string]*string{"A": &x, "B": &x}, "t"); err != nil || v != 4 {
+		t.Fatalf("a batch = version %d, %v; want 4", v, err)
+	}
+	if v, err := s.DeleteSecret("a", "TOKEN"); err != nil || v != 5 {
+		t.Fatalf("a delete = version %d, %v; want 5", v, err)
+	}
+	for _, app := range []string{"a", "b"} {
+		if v, err := s.SecretsVersion(app); err != nil || v != 5 {
+			t.Fatalf("SecretsVersion(%s) = %d, %v; want 5", app, v, err)
+		}
+	}
+	if err := s.DeleteApp("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SecretsVersion("a"); !errors.Is(err, ErrAppNotFound) {
+		t.Fatalf("SecretsVersion of a deleted app = %v", err)
+	}
+	if _, err := s.CreateApp(flaps.App{Name: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if v := set("a"); v != 6 {
+		t.Fatalf("version in the app created again = %d, want 6", v)
+	}
+}
+
+// TestSecretsVersionMoves: with a rate the version grows on its own too, and
+// the changes come on top.
+func TestSecretsVersionMoves(t *testing.T) {
+	s := New()
+	if _, err := s.CreateApp(flaps.App{Name: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	clk := clock.NewFake(time.Time{})
+	clk.Advance(time.Hour)
+	s.MoveSecretsVersion(clk, 8)
+	want := func(want uint64) {
+		t.Helper()
+		if v, err := s.SecretsVersion("a"); err != nil || v != want {
+			t.Fatalf("version = %d, %v; want %d", v, err, want)
+		}
+	}
+	want(0)
+	clk.Advance(500 * time.Millisecond)
+	want(4)
+	if _, v, err := s.SetSecret("a", "TOKEN", "x", "t"); err != nil || v != 5 {
+		t.Fatalf("SetSecret = version %d, %v; want 5", v, err)
+	}
+	clk.Advance(100 * time.Millisecond) // four fifths of a version
+	want(5)
+	clk.Advance(2 * time.Minute)
+	want(965)
 }

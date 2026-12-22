@@ -395,12 +395,30 @@ timestamps; it carries the new version twice, as `version` and `Version`.
 The values themselves stay in memory, never
 on disk, so a backend that runs workloads can inject them into machines.
 `min_secrets_version` on a machine create or update must not be newer than the
-app's secrets version (`412` otherwise); `skip_secrets` runs the machine
-without them. Every change bumps the app's
-secrets version. `POST .../secrets/{name}` answers `201`. `POST .../secrets`
+secrets version (`412` otherwise; Fly accepts the update and holds the machine
+in `replacing` until the version comes); `skip_secrets` runs the machine
+without them. `POST .../secrets/{name}` answers `201`. `POST .../secrets`
 takes `{"values": {name: value}}`, where a `null` value deletes that secret, and
 applies the whole batch atomically under a single new version; an invalid batch
 (no values, an empty name) changes nothing.
+
+As on Fly, the secrets version is one count for all apps: each change to any
+app's secrets moves it by one, so the versions one app is given are not
+consecutive. On Fly it also moves on its own: +1268 in about 3 minutes and
++1000 in 113–116 s, measured 2026-12-21.
+`-secrets-version-rate` (`MUDFLAPS_SECRETS_VERSION_RATE`, versions a second;
+about `8` for Fly's pace) does the same here; unset or `0`, only changes move
+it.
+
+A read of the secrets with `?min_version=N` (the list, or one secret) answers
+at once if the version has reached `N`. If not, Fly holds the call and in the
+end gives up with `500` and `{"error": "unavailable: 502 Bad Gateway"}`: after
+28.8 and 29.1 s on 2026-12-22. mudflaps gives up at once, or after
+`-secrets-wait` (`MUDFLAPS_SECRETS_WAIT`, a Go duration; `29s` for Fly's
+timing). A version that comes while the call is held answers it with `200`;
+that is inferred, as the calls measured on Fly ended before theirs came. Only
+the list was measured; the spec gives both reads the parameter. A `min_version`
+that is not a number is ignored, which is not measured either.
 
 A machine runs with the secrets the app had when its version was made. As on Fly
 (measured 2026-12-21 and 2026-12-22), a restart, a stop and start, or a process

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/intentius/mudflaps/internal/flaps"
@@ -16,7 +17,43 @@ import (
 // on Fly. The store keeps the values in memory for backends that inject them
 // into machines.
 
+// awaitSecretsVersion holds a read of the secrets that asks for a min_version
+// until the secrets version reaches it, and reports whether the read may
+// answer. As on Fly, one not reached within s.secretsWait answers 500 with the
+// error of a proxy. A min_version that is not a number is ignored: what Fly
+// answers to it has not been measured.
+func (s *Server) awaitSecretsVersion(w http.ResponseWriter, r *http.Request) bool {
+	want, err := strconv.ParseUint(r.URL.Query().Get("min_version"), 10, 64)
+	if err != nil {
+		return true
+	}
+	// Like a wait, the deadline is on the injected clock and the polling in
+	// real time.
+	deadline := s.clk.Now().Add(s.secretsWait)
+	for {
+		version, err := s.store.SecretsVersion(r.PathValue("app"))
+		if s.handleSecretLookup(w, err) {
+			return false
+		}
+		if version >= want {
+			return true
+		}
+		if !s.clk.Now().Before(deadline) {
+			s.writeError(w, http.StatusInternalServerError, "unavailable: 502 Bad Gateway")
+			return false
+		}
+		select {
+		case <-r.Context().Done():
+			return false
+		case <-time.After(waitPollInterval):
+		}
+	}
+}
+
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
+	if !s.awaitSecretsVersion(w, r) {
+		return
+	}
 	secs, err := s.store.ListSecrets(r.PathValue("app"))
 	if errors.Is(err, store.ErrAppNotFound) {
 		s.writeError(w, http.StatusNotFound, "app not found")
@@ -26,6 +63,9 @@ func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getSecret(w http.ResponseWriter, r *http.Request) {
+	if !s.awaitSecretsVersion(w, r) {
+		return
+	}
 	sec, err := s.store.GetSecret(r.PathValue("app"), r.PathValue("name"))
 	if s.handleSecretLookup(w, err) {
 		return
