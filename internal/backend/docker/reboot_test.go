@@ -82,13 +82,20 @@ func TestRestartPolicyBootsAfresh(t *testing.T) {
 	if !m.AwaitingRestart() {
 		t.Fatal("the machine does not await its restart")
 	}
+	// A write of its metadata meanwhile does not take the machine over.
+	if _, err := st.UpdateMachine("demo", "m1", func(m *flaps.Machine) error {
+		m.AddEvent(flaps.NewEvent(clk.Now(), flaps.EventMetadataUpdate, string(m.State), nil))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	clk.Advance(rebootDelayMin - time.Millisecond)
 	if m, _ := st.GetMachine("demo", "m1"); m.State != flaps.StateStopped {
 		t.Fatalf("state before the pause ends = %s, want stopped", m.State)
 	}
 	clk.Advance(time.Millisecond)
 	m = waitState(t, st, "m1", flaps.StateStarted)
-	if got := history(m); got != "start started, exit stopped, restart starting, start started" {
+	if got := history(m); got != "start started, exit stopped, metadata_update stopped, restart starting, start started" {
 		t.Fatalf("events = %s", got)
 	}
 	c := fd.container("mf-demo-m1")

@@ -278,6 +278,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   must name the pending version, or none.
 - `ps` on a machine that is `replacing` answers `412`, as `exec` does.
 - The proxy's answers carry a `fly-request-id`, as Fly's do.
+- As on Fly, a stop and a suspension answer `{"ok": true}`, as a restart does,
+  instead of `{}`; writing a metadata key records a `metadata_update` event; and
+  creating a machine whose config has no `image` answers `400` (`config.image
+  required`) instead of making one that cannot boot.
 
 ### Fixed
 

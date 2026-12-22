@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,28 @@ func TestMachineVersion(t *testing.T) {
 	h.mustJSON(body, &updated)
 	if updated.Version == m.Version || updated.Version != updated.InstanceID {
 		t.Fatalf("after update: version %q, instance_id %q; want a new, equal pair", updated.Version, updated.InstanceID)
+	}
+}
+
+// TestCreateNeedsAnImage: as on Fly, a machine without an image is refused, and
+// not made.
+func TestCreateNeedsAnImage(t *testing.T) {
+	h := newHarness(t)
+	if code, body := h.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: "demo", OrgSlug: "personal"}, nil); code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", code, body)
+	}
+	for name, req := range map[string]map[string]any{
+		"an empty image": {"region": "fra", "skip_launch": true, "config": map[string]any{"image": ""}},
+		"no image":       {"config": map[string]any{"env": map[string]string{"A": "1"}}},
+		"no config":      {"region": "fra"},
+	} {
+		code, body := h.do(http.MethodPost, "/v1/apps/demo/machines", req, nil)
+		if got := strings.TrimSpace(string(body)); code != http.StatusBadRequest || got != `{"error":"config.image required"}` {
+			t.Errorf("create with %s = %d %s, want Fly's 400", name, code, got)
+		}
+	}
+	if _, body := h.do(http.MethodGet, "/v1/apps/demo/machines", nil, nil); strings.TrimSpace(string(body)) != "[]" {
+		t.Errorf("machines after the refusals = %s, want none", body)
 	}
 }
 

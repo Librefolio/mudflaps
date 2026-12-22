@@ -98,6 +98,31 @@ func TestMachineEventsAreFlys(t *testing.T) {
 	}
 }
 
+// TestMetadataEvent: a write of a machine's metadata is recorded, with the state
+// the machine is in, and does not hide what the machine went through: a stop
+// under way still records its exit.
+func TestMetadataEvent(t *testing.T) {
+	h := newHarness(t)
+	m := h.createStartedMachine("demo")
+	path := "/v1/apps/demo/machines/" + m.ID
+	write := func() {
+		t.Helper()
+		if code, body := h.do(http.MethodPost, path+"/metadata/role", map[string]string{"value": "x"}, nil); code != http.StatusNoContent {
+			t.Fatalf("set metadata = %d %s", code, body)
+		}
+	}
+	write()
+	if code, body := h.do(http.MethodPost, path+"/stop", nil, nil); code != http.StatusOK {
+		t.Fatalf("stop = %d %s", code, body)
+	}
+	write()
+	h.clk.Advance(time.Hour)
+	want := createdHistory + ", start started flyd, metadata_update started flyd, stop stopping user, metadata_update stopping flyd, exit stopped flyd"
+	if got := history(h.events("demo", m.ID, "")); got != want {
+		t.Fatalf("events:\n%s\nwant\n%s", got, want)
+	}
+}
+
 // TestMachineEventsOfASkippedLaunch: a machine created with skip_launch has the
 // events of its creation, then Fly's update as it settles in stopped.
 func TestMachineEventsOfASkippedLaunch(t *testing.T) {

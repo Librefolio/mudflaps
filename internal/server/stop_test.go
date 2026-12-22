@@ -83,6 +83,20 @@ func TestStopOptions(t *testing.T) {
 	}
 }
 
+// TestAcceptedAnswers: as on Fly, a stop, a suspension and a restart that are
+// taken answer {"ok": true}.
+func TestAcceptedAnswers(t *testing.T) {
+	h := newHarness(t)
+	m := h.createStartedMachine("demo")
+	for _, op := range []string{"suspend", "start", "stop", "start", "restart"} {
+		code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID+"/"+op, nil, nil)
+		if got := strings.TrimSpace(string(body)); code != http.StatusOK || (op != "start" && got != `{"ok":true}`) {
+			t.Fatalf("%s = %d %s, want 200 {\"ok\":true}", op, code, got)
+		}
+		h.clk.Advance(time.Hour)
+	}
+}
+
 // TestPsWhileReplaced: as on Fly, ps is refused while an update waits to be
 // promoted, as exec is.
 func TestPsWhileReplaced(t *testing.T) {

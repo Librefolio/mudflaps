@@ -591,6 +591,10 @@ func (s *Server) createMachine(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if req.Config == nil || req.Config.Image == "" {
+		s.writeError(w, http.StatusBadRequest, "config.image required")
+		return
+	}
 	// What Fly does with a create that asks for secrets still to come has not
 	// been measured: it is refused.
 	if _, refusal := s.secretsDue(app, req.MinSecretsVersion); s.handleFailedPrecondition(w, refusal) {
@@ -997,6 +1001,11 @@ func (s *Server) startMachine(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// okResponse is what Fly answers to a stop, a restart or a suspension it takes.
+type okResponse struct {
+	OK bool `json:"ok"`
+}
+
 // stopMachine stops a machine as the optional body says, or else as
 // config.stop_config does.
 func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
@@ -1011,7 +1020,7 @@ func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
 	}
 	stop := func(app, id string) { s.backend.Stop(app, id, how) }
 	if _, ok := s.transition(w, r, flaps.StateStopping, stopRequested, nil, stop); ok {
-		writeJSON(w, http.StatusOK, struct{}{})
+		writeJSON(w, http.StatusOK, okResponse{true})
 	}
 }
 
@@ -1033,9 +1042,7 @@ func (s *Server) restartMachine(w http.ResponseWriter, r *http.Request) {
 	}
 	restart := func(app, id string) { s.backend.Restart(app, id, how) }
 	if _, ok := s.transition(w, r, flaps.StateStarting, restartRequested, restartable, restart); ok {
-		writeJSON(w, http.StatusOK, struct {
-			OK bool `json:"ok"`
-		}{true})
+		writeJSON(w, http.StatusOK, okResponse{true})
 	}
 }
 
@@ -1068,7 +1075,7 @@ func stopOptions(signal, timeout string) (flaps.StopOptions, error) {
 // start.
 func (s *Server) suspendMachine(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.transition(w, r, flaps.StateSuspending, suspensionRequested, nil, s.backend.Suspend); ok {
-		writeJSON(w, http.StatusOK, struct{}{})
+		writeJSON(w, http.StatusOK, okResponse{true})
 	}
 }
 
@@ -1428,6 +1435,7 @@ func (s *Server) setMetadata(w http.ResponseWriter, r *http.Request) {
 			m.Config.Metadata = map[string]string{}
 		}
 		m.Config.Metadata[key] = req.Value
+		m.AddEvent(flaps.NewEvent(s.clk.Now(), flaps.EventMetadataUpdate, string(m.State), nil))
 		return nil
 	})
 	if s.handleLookupError(w, err) {

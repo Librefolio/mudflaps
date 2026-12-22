@@ -55,10 +55,10 @@ From the other states it boots as before (Fly's behavior there has not been
 measured). A destroyed machine is removed, so a subsequent operation returns
 `404` rather than resurrecting it.
 
-A restart answers `{"ok": true}`, and the machine reads `starting` until it
-is `started` again, as on Fly. There a restart boots the machine afresh: its
-root filesystem is the image's again and only its volumes keep their data,
-which the docker backend does too.
+A stop, a suspension and a restart answer `{"ok": true}`, as on Fly. After a
+restart the machine reads `starting` until it is `started` again. On Fly a
+restart boots the machine afresh: its root filesystem is the image's again and
+only its volumes keep their data, which the docker backend does too.
 
 A restart is accepted only from `started` or `stopped`, as on Fly; from any
 other state (`created`, a transient state, `suspended`, `failed`) it answers
@@ -198,6 +198,10 @@ later — is kept verbatim on the object it belongs to and written back
 unchanged by create, get, list and update. An update replaces the whole config,
 as on Fly.
 
+A create whose `image` is empty answers `400` with `config.image required`, as
+on Fly (measured 2026-12-22), and so does one without `image` or `config`. An
+update without an image is taken: what Fly does with it has not been measured.
+
 Three details follow real Fly rather than the bytes sent:
 
 - Modelled fields carry fly-go's `omitempty`, so a zero value such as
@@ -308,6 +312,7 @@ happens to the machine has `flyd`:
 | Stop | *`stop stopping`*, `exit stopped` |
 | Restart | *`restart stopping`*, `exit stopped`, `restart starting`, `start started` |
 | Suspend | *`suspension suspending`*, `suspension suspended` |
+| Write of a metadata key | `metadata_update started`: the status is the state the machine is in |
 | The process ends and the restart policy starts it again | `exit stopped`, `restart starting`, `start started` |
 
 An event's `id` is a ULID: events sort by it as they were recorded, also within
@@ -331,6 +336,8 @@ Not measured on Fly, and so mudflaps' own:
   `update failed`. So does a process that ends when no restart policy starts it
   again, if it crashed: `exit failed`;
 - a stop or a restart of a machine that is not running records no `exit`;
+- a `metadata_update` was seen on a `started` machine only, so its status in any
+  other state is inferred; deleting a key records nothing;
 - `restart_count` is how many times the policy had already started the machine,
   so `0` at a first exit;
 - the state read while the machine waits for its restart policy is `stopped`, the
