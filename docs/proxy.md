@@ -54,6 +54,11 @@ for the machine to be `started` and for its port to accept connections, and
 forwards the request. Services that say nothing about autostart are started,
 as Fly does for apps without autostop/autostart settings.
 
+A machine whose process has just ended, and which its restart policy is about
+to start again, is waited for in the same way but not started: a request does
+not shorten that pause. On Fly a machine with autostart sat out a pause of 10 s
+while a request waited for it (measured 2026-12-18).
+
 ## Autostop
 
 Every `MUDFLAPS_PROXY_IDLE` the proxy runs a pass, like Fly's stop loop that

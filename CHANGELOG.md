@@ -61,7 +61,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Machine `events`: each settled operation records an event (`launch`,
   `start`, `stop`, `restart`, `suspend`, `update`; `exit` for a process that
   ended on its own), newest first and at most 20, with the resulting state as
-  `status`.
+  `status`. An `exit` carries its detail in `request`, as on Fly: exit code, OOM
+  kill, time, whether the restart policy starts the machine again, and how many
+  times it already had.
 - `GET /v1/apps/{app}/machines/{id}/events` lists a machine's events, newest
   first: 20 by default, up to 50 with `limit`. As on Fly, only those of the
   machine's current version, so an update starts the list anew.
@@ -71,8 +73,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   run as real containers on a Docker Engine, driven through its HTTP API with
   the standard library. Apps are bridge networks, volumes are Docker volumes;
   a machine's image (pulled for `linux/amd64` when missing), `env` plus the
-  app's secrets, `init`, `guest`, `mounts`, `files`, `stop_config` and
-  `restart` shape its container, and create/start/stop/restart/suspend
+  app's secrets, `init`, `guest`, `mounts`, `files` and `stop_config` shape
+  its container, and create/start/stop/restart/suspend
   (`docker pause`)/update (container recreated on the same volumes)/destroy,
   exec, signal and ps act on it. Every resource carries the
   `MUDFLAPS_DOCKER_PREFIX` name prefix and the `MUDFLAPS_DOCKER_NAMESPACE`
@@ -329,6 +331,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stop and a start give a fresh root filesystem, and the volumes keep their
   data; start now removes the stopped container and boots a new one. A
   suspend and a resume still keep it, as on Fly.
+- Docker backend: Docker applied a machine's restart policy, starting the same
+  container again: the root filesystem stayed, no event told of the exit and
+  the machine read `started` throughout. mudflaps now applies the policy
+  itself, as Fly does: `exit` with its detail, `stopped` for a pause (Docker's:
+  100 ms, doubling up to a minute), then a new container on the same volumes,
+  with the secrets of the machine's version. The proxy waits for such a machine
+  without starting it.
+- Docker backend: an exit during a short restart of the daemon went unnoticed,
+  and the machine read `started` with nothing running. Every started machine is
+  now checked when the daemon's event stream opens again.
 - A restart answered `{}` and the machine read `restarting`, a state Fly does
   not have. As on Fly it now answers `{"ok": true}` and the machine reads
   `starting` until it is `started` again. Docker backend: a restart kept the

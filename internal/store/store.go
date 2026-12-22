@@ -25,6 +25,7 @@ var (
 	ErrAppNotFound      = errors.New("app not found")
 	ErrAppExists        = errors.New("app already exists")
 	ErrMachineNotFound  = errors.New("machine not found")
+	ErrMachineMoved     = errors.New("the machine has changed state meanwhile")
 	ErrVolumeNotFound   = errors.New("volume not found")
 	ErrSecretNotFound   = errors.New("secret not found")
 	ErrIPNotFound       = errors.New("ip assignment not found")
@@ -381,15 +382,33 @@ func (s *Store) UpdateMachine(app, id string, fn func(m *flaps.Machine) error) (
 // or ErrAppNotFound when the machine is gone — for a backend, a cancellation.
 func (s *Store) SetMachineState(app, id string, state flaps.MachineState, ev flaps.MachineEvent) error {
 	_, err := s.UpdateMachine(app, id, func(m *flaps.Machine) error {
-		m.State = state
-		if n := len(m.Versions); n > 0 {
-			m.Versions[n-1].State = state
-		}
-		ev.Status = string(state)
-		m.AddEvent(ev)
+		settleIn(m, state, ev)
 		return nil
 	})
 	return err
+}
+
+// MoveMachineState is SetMachineState for a machine still in state from; it
+// returns ErrMachineMoved, changing nothing, when the machine has left it — for
+// a change nobody asked for, which must not undo one somebody did.
+func (s *Store) MoveMachineState(app, id string, from, to flaps.MachineState, ev flaps.MachineEvent) error {
+	_, err := s.UpdateMachine(app, id, func(m *flaps.Machine) error {
+		if m.State != from {
+			return ErrMachineMoved
+		}
+		settleIn(m, to, ev)
+		return nil
+	})
+	return err
+}
+
+func settleIn(m *flaps.Machine, state flaps.MachineState, ev flaps.MachineEvent) {
+	m.State = state
+	if n := len(m.Versions); n > 0 {
+		m.Versions[n-1].State = state
+	}
+	ev.Status = string(state)
+	m.AddEvent(ev)
 }
 
 // checkMounts returns a *VolumeHeldError if m mounts a volume of the app that
@@ -527,6 +546,17 @@ func cloneMachine(m *flaps.Machine) *flaps.Machine {
 		c.Versions = append([]flaps.MachineVersion(nil), m.Versions...)
 	}
 	c.Events = slices.Clone(m.Events)
+	for i, ev := range c.Events {
+		if ev.Request == nil {
+			continue
+		}
+		req := *ev.Request
+		if req.ExitEvent != nil {
+			exit := *req.ExitEvent
+			req.ExitEvent = &exit
+		}
+		c.Events[i].Request = &req
+	}
 	if m.MinSecretsVersion != nil {
 		v := *m.MinSecretsVersion
 		c.MinSecretsVersion = &v

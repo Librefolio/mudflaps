@@ -98,7 +98,8 @@ func booting(s flaps.MachineState) bool {
 
 // pickToWake chooses the machine to wake: one already booting first, then a
 // suspended one (resuming is faster), then any other startable one whose
-// service allows autostart.
+// service allows autostart, and last one that waits for its restart policy to
+// start it again.
 func pickToWake(machines []flaps.Machine) (flaps.Machine, bool) {
 	var best flaps.Machine
 	rank := 0
@@ -106,13 +107,15 @@ func pickToWake(machines []flaps.Machine) (flaps.Machine, bool) {
 		r := 0
 		switch {
 		case booting(m.State):
-			r = 3
+			r = 4
+		case m.AwaitingRestart():
+			r = 1
 		case !policyOf(m).autostart:
 			continue
 		case m.State == flaps.StateSuspended:
-			r = 2
+			r = 3
 		case startable(m.State):
-			r = 1
+			r = 2
 		}
 		if r > rank {
 			best, rank = m, r
@@ -151,7 +154,9 @@ func (p *Proxy) doWake(t target) error {
 	if p.ctl == nil {
 		return proxyError(http.StatusServiceUnavailable, "PR04: no candidate machines found: no machine of app %s is started", t.app)
 	}
-	if !booting(t.machine.State) {
+	// A machine between a crash and its restart is waited for, not started: a
+	// request does not shorten that pause on Fly.
+	if !booting(t.machine.State) && !t.machine.AwaitingRestart() {
 		if err := p.ctl.StartMachine(t.app, t.machine.ID); err != nil {
 			return proxyError(http.StatusServiceUnavailable, "PM07: machine state change failed: %v", err)
 		}

@@ -142,6 +142,38 @@ func TestAutostartOffAndTimeout(t *testing.T) {
 	}
 }
 
+// TestAutostartWaitsForARestartPolicy: a machine between a crash and its
+// restart is waited for, not started: a request does not shorten the pause.
+// Another machine that can be started comes first.
+func TestAutostartWaitsForARestartPolicy(t *testing.T) {
+	ctl := &fakeCtl{}
+	r := newRigWith(t, Config{}, ctl, nil)
+	r.app("web")
+	r.machine("web", "a-crashed", flaps.StateStarted, named(t, "crashed"))
+	exit := flaps.MachineEvent{Type: flaps.EventExit, Request: &flaps.EventRequest{ExitEvent: &flaps.ExitEvent{Restarting: true}}}
+	if err := r.st.MoveMachineState("web", "a-crashed", flaps.StateStarted, flaps.StateStopped, exit); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = r.st.SetMachineState("web", "a-crashed", flaps.StateStarted, flaps.MachineEvent{Type: flaps.EventStart})
+	}()
+	if resp, body := r.get("web.localhost", "/"); resp.StatusCode != http.StatusOK || body != "crashed" {
+		t.Fatalf("request in the pause = %d %q, want the machine's answer once it is back", resp.StatusCode, body)
+	}
+	if n := ctl.starts.Load(); n != 0 {
+		t.Fatalf("the proxy started the machine %d times, want it to wait", n)
+	}
+
+	if err := r.st.MoveMachineState("web", "a-crashed", flaps.StateStarted, flaps.StateStopped, exit); err != nil {
+		t.Fatal(err)
+	}
+	r.machine("web", "b-stopped", flaps.StateStopped, named(t, "stopped"))
+	if _, body := r.get("web.localhost", "/"); body != "stopped" {
+		t.Fatalf("woke %q, want the machine that can be started", body)
+	}
+}
+
 // TestAutostop: each pass stops at most one idle machine per region, keeps
 // min_machines_running, and spares machines with recent traffic.
 func TestAutostop(t *testing.T) {

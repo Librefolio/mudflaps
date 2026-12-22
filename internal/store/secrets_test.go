@@ -137,3 +137,38 @@ func TestSetMachineState(t *testing.T) {
 		t.Fatalf("SetMachineState on a missing machine = %v", err)
 	}
 }
+
+// TestMoveMachineState: the move happens only from the state it names, and an
+// event's detail is copied, not shared.
+func TestMoveMachineState(t *testing.T) {
+	s := New()
+	if _, err := s.CreateApp(flaps.App{Name: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateMachine("demo", flaps.Machine{ID: "m1", InstanceID: "I1", State: flaps.StateStarted,
+		Versions: []flaps.MachineVersion{{InstanceID: "I1", State: flaps.StateStarted}}}); err != nil {
+		t.Fatal(err)
+	}
+	exit := flaps.MachineEvent{Type: flaps.EventExit, Request: &flaps.EventRequest{ExitEvent: &flaps.ExitEvent{ExitCode: 3}}}
+	if err := s.MoveMachineState("demo", "m1", flaps.StateStopped, flaps.StateFailed, exit); !errors.Is(err, ErrMachineMoved) {
+		t.Fatalf("move from a state the machine is not in = %v, want ErrMachineMoved", err)
+	}
+	if m, _ := s.GetMachine("demo", "m1"); m.State != flaps.StateStarted || len(m.Events) != 0 {
+		t.Fatalf("a refused move changed the machine: %s %+v", m.State, m.Events)
+	}
+	if err := s.MoveMachineState("demo", "m1", flaps.StateStarted, flaps.StateStopped, exit); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := s.GetMachine("demo", "m1")
+	if m.State != flaps.StateStopped || m.Versions[0].State != flaps.StateStopped || len(m.Events) != 1 || m.Events[0].Status != "stopped" {
+		t.Fatalf("moved machine = %s %+v %+v", m.State, m.Versions, m.Events)
+	}
+	m.Events[0].Request.ExitEvent.ExitCode = 9
+	m.Events[0].Request.RestartCount = 9
+	if again, _ := s.GetMachine("demo", "m1"); again.Events[0].Request.ExitEvent.ExitCode != 3 || again.Events[0].Request.RestartCount != 0 {
+		t.Fatal("a returned machine shares its events' detail with the stored one")
+	}
+	if err := s.MoveMachineState("demo", "gone", flaps.StateStarted, flaps.StateStopped, exit); !errors.Is(err, ErrMachineNotFound) {
+		t.Fatalf("move of a missing machine = %v", err)
+	}
+}

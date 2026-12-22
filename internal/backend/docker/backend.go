@@ -179,6 +179,8 @@ type Backend struct {
 	health health
 	// snaps holds the volume snapshots' data.
 	snaps snapshots
+	// reboots are the machines whose restart policy is at work.
+	reboots reboots
 	// closed are the apps DestroyApp has taken down, or is taking down: their
 	// machines' queued operations no longer run.
 	closedMu sync.Mutex
@@ -451,6 +453,7 @@ func (b *Backend) DestroyApp(ctx context.Context, app string) (err error) {
 		b.api.closeApp(app)
 	}
 	b.forgetApp(app)
+	b.reboots.forgetApp(app)
 	containers, err := b.client.ListContainers(ctx, b.filter(LabelApp, app))
 	if err != nil {
 		return err

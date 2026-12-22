@@ -263,8 +263,17 @@ The backend records an event each time an operation settles: `launch`, `start`,
 `status`, `flyd` as `source` and a millisecond `timestamp`; a backend that runs
 real workloads also records `exit` when a machine's process ends on its own.
 The intermediate states (`starting` during a create) and the requests
-themselves (Fly's `user`-sourced events) are not recorded, and events carry no
-`request` detail.
+themselves (Fly's `user`-sourced events) are not recorded.
+
+An `exit` carries Fly's `request`, but for its `rootfs_usage`: `exit_event`
+(`exit_code`, `oom_killed`, `exited_at`, `requested_stop`, always `false` here
+because a stop the API asked for records no `exit` yet, and `restarting`,
+whether the restart policy starts the machine again) and `restart_count`. If the
+policy does start it again, the events that follow are Fly's: `exit` `stopped`,
+`restart` `starting`, `start` `started`. The state read during that pause is
+`stopped`, the status of its event; the state itself has not been captured. Nor
+has the count of a first exit: here `restart_count` is how many times the policy
+had already started the machine, so `0` at first.
 
 ## Apps
 

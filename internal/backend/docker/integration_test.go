@@ -357,6 +357,64 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	}
 }
 
+// TestIntegrationRestartPolicy: a machine whose process ends on its own boots
+// again on a new container: its root filesystem is the image's, its volume and
+// the secrets of its version stay.
+func TestIntegrationRestartPolicy(t *testing.T) {
+	b, st := openReal(t)
+	ctx := t.Context()
+	if _, _, err := st.SetSecret("demo", "SECRET_TOKEN", "t0k3n", "now"); err != nil {
+		t.Fatal(err)
+	}
+	vol := flaps.Volume{ID: "vol_it1"}
+	if _, err := st.CreateVolume("demo", vol); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CreateVolume(ctx, "demo", vol); err != nil {
+		t.Fatalf("CreateVolume: %v", err)
+	}
+	newMachine(t, st, "m1", `{"image": "`+itImage+`", "restart": {"policy": "always"},
+	  "mounts": [{"volume": "vol_it1", "path": "/data"}]}`, flaps.StateCreating)
+	b.Create("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStarted)
+	execOK(t, b, "m1", "/machine", "write", "/data/kept", "persisted")
+	execOK(t, b, "m1", "/machine", "write", "/scratch/marker", "rootfs")
+	if _, _, err := st.SetSecret("demo", "SECRET_TOKEN", "later", "now"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.Signal(ctx, "demo", "m1", "SIGKILL"); err != nil {
+		t.Fatalf("Signal: %v", err)
+	}
+	deadline := time.Now().Add(settleTimeout)
+	var m flaps.Machine
+	for {
+		m, _ = st.GetMachine("demo", "m1")
+		if m.State == flaps.StateStarted && len(m.Events) > 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the machine did not come back: %s %s", m.State, history(m))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := history(m); got != "launch started, exit stopped, restart starting, start started" {
+		t.Fatalf("events = %s", got)
+	}
+	if exit := m.Events[2].Request.ExitEvent; exit.ExitCode != 137 || !exit.Restarting || exit.RequestedStop || exit.ExitedAt < "2025" {
+		t.Fatalf("exit = %+v, want code 137, restarting", exit)
+	}
+	if got := execOK(t, b, "m1", "/machine", "cat", "/scratch/marker"); got.ExitCode == 0 {
+		t.Fatalf("root filesystem file after the exit = %q, want it gone", got.Stdout)
+	}
+	if got := execOK(t, b, "m1", "/machine", "cat", "/data/kept"); got.Stdout != "persisted" {
+		t.Fatalf("volume data after the exit = %q", got.Stdout)
+	}
+	if got := execOK(t, b, "m1", "/machine", "env", "SECRET_TOKEN"); got.Stdout != "t0k3n\n" {
+		t.Fatalf("secret env after the exit = %q, want the version's", got.Stdout)
+	}
+}
+
 // TestIntegrationExitsAndFailures: the daemon's events settle machines whose
 // process ends on its own; an image that cannot be pulled fails the machine.
 func TestIntegrationExitsAndFailures(t *testing.T) {

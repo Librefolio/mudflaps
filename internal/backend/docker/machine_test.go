@@ -118,8 +118,8 @@ func TestCreateBuildsTheContainer(t *testing.T) {
 	if s.StopSignal != "SIGTERM" || s.StopTimeout == nil || *s.StopTimeout != 10 {
 		t.Fatalf("stop signal/timeout = %q/%v", s.StopSignal, s.StopTimeout)
 	}
-	if s.HostConfig.RestartPolicy != (RestartPolicy{Name: "on-failure", MaximumRetryCount: 3}) {
-		t.Fatalf("restart policy = %+v", s.HostConfig.RestartPolicy)
+	if s.HostConfig.RestartPolicy != (RestartPolicy{Name: "no"}) {
+		t.Fatalf("restart policy = %+v, want Docker to leave restarts to the backend", s.HostConfig.RestartPolicy)
 	}
 	if s.Labels[LabelNamespace] != "test" || s.Labels[LabelApp] != "demo" || s.Labels[LabelMachine] != "m1" || s.Labels[LabelRegion] != "fra" {
 		t.Fatalf("labels = %v", s.Labels)

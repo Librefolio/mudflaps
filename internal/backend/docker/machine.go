@@ -103,15 +103,27 @@ func (b *Backend) enqueue(app, machineID, what string, op func(ctx context.Conte
 // settle moves the machine to state and records the event; a machine that is
 // gone from the store (destroyed, app deleted) is a quiet cancellation.
 func (b *Backend) settle(app, machineID string, state flaps.MachineState, eventType string) {
-	err := b.store.SetMachineState(app, machineID, state, flaps.MachineEvent{
+	err := b.store.SetMachineState(app, machineID, state, b.event(eventType))
+	if err != nil && !errors.Is(err, store.ErrMachineNotFound) && !errors.Is(err, store.ErrAppNotFound) {
+		b.log.Warn("docker settle failed", "app", app, "machine", machineID, "state", state, "err", err)
+	}
+}
+
+// event is a new event of the backend's; the store sets its status.
+func (b *Backend) event(eventType string) flaps.MachineEvent {
+	return flaps.MachineEvent{
 		ID:        id.Instance(),
 		Type:      eventType,
 		Source:    flaps.EventSourceFlyd,
 		Timestamp: b.clk.Now().UnixMilli(),
-	})
-	if err != nil && !errors.Is(err, store.ErrMachineNotFound) && !errors.Is(err, store.ErrAppNotFound) {
-		b.log.Warn("docker settle failed", "app", app, "machine", machineID, "state", state, "err", err)
 	}
+}
+
+// move is settle for a change nobody asked for: it reports false, changing
+// nothing, when the machine is no longer in from — an operation has taken it
+// over — or is gone.
+func (b *Backend) move(app, machineID string, from, to flaps.MachineState, ev flaps.MachineEvent) bool {
+	return b.store.MoveMachineState(app, machineID, from, to, ev) == nil
 }
 
 // settleFromContainer settles the machine on whatever state its container is
@@ -136,6 +148,7 @@ func (b *Backend) settleFromContainer(ctx context.Context, app, machineID, event
 // settles the machine in failed.
 func (b *Backend) Create(app, machineID string) {
 	b.enqueue(app, machineID, "create", func(ctx context.Context) error {
+		b.reboots.forget(machineKey(app, machineID))
 		return b.boot(ctx, app, machineID, flaps.EventLaunch)
 	})
 }
@@ -143,9 +156,11 @@ func (b *Backend) Create(app, machineID string) {
 // Start resumes a suspended machine, keeping its root filesystem, and boots
 // any other on a new container: as on Fly, a machine started again after a
 // stop (or an exit) gets a fresh root filesystem, while its volumes keep their
-// data. A machine with no container (after skip_launch) gets its first one.
+// data. A machine with no container (after skip_launch) gets its first one, and
+// one that waits for its restart policy boots at once instead.
 func (b *Backend) Start(app, machineID string) {
 	b.enqueue(app, machineID, "start", func(ctx context.Context) error {
+		b.reboots.forget(machineKey(app, machineID))
 		in, err := b.inspectMachine(ctx, app, machineID)
 		switch {
 		case IsNotFound(err):
@@ -175,6 +190,7 @@ func (b *Backend) Start(app, machineID string) {
 // (the container's own, set at creation) and settles in stopped.
 func (b *Backend) Stop(app, machineID string) {
 	b.enqueue(app, machineID, "stop", func(ctx context.Context) error {
+		b.reboots.forget(machineKey(app, machineID))
 		err := b.client.StopContainer(ctx, b.containerName(app, machineID), "", nil)
 		if err != nil && !IsNotFound(err) {
 			b.settleFromContainer(ctx, app, machineID, flaps.EventStop)
@@ -189,6 +205,7 @@ func (b *Backend) Stop(app, machineID string) {
 // machine afresh.
 func (b *Backend) Restart(app, machineID string) {
 	b.enqueue(app, machineID, "restart", func(ctx context.Context) error {
+		b.reboots.forget(machineKey(app, machineID))
 		// As on Fly, a restart boots the machine afresh: the container is
 		// stopped as config.stop_config says and replaced, so the root
 		// filesystem is the image's again; the volumes keep their data.
@@ -209,6 +226,7 @@ func (b *Backend) Restart(app, machineID string) {
 func (b *Backend) Suspend(app, machineID string) {
 	b.enqueue(app, machineID, "suspend", func(ctx context.Context) error {
 		if err := b.client.PauseContainer(ctx, b.containerName(app, machineID)); err != nil {
+			b.reboots.forget(machineKey(app, machineID))
 			b.settleFromContainer(ctx, app, machineID, flaps.EventSuspend)
 			return err
 		}
@@ -224,6 +242,7 @@ func (b *Backend) Suspend(app, machineID string) {
 // creates one from the new config.
 func (b *Backend) Update(app, machineID string, launch bool) {
 	b.enqueue(app, machineID, "update", func(ctx context.Context) error {
+		b.reboots.forget(machineKey(app, machineID))
 		name := b.containerName(app, machineID)
 		if err := b.client.StopContainer(ctx, name, "", nil); err != nil && !IsNotFound(err) {
 			b.log.Warn("docker update: stop of the old container failed", "app", app, "machine", machineID, "err", err)
@@ -244,6 +263,7 @@ func (b *Backend) Update(app, machineID string, launch bool) {
 // store, as the memory backend reaps it.
 func (b *Backend) Destroy(app, machineID string) {
 	b.enqueue(app, machineID, "destroy", func(ctx context.Context) error {
+		b.reboots.forget(machineKey(app, machineID))
 		if err := b.removeContainer(ctx, b.containerName(app, machineID)); err != nil {
 			return err
 		}
@@ -482,6 +502,7 @@ const cleanOnExitTimeout = time.Minute
 func (b *Backend) Close() error {
 	b.cancel()
 	b.watchers.Wait()
+	b.reboots.close()
 	b.jobs.wg.Wait()
 	if b.api != nil {
 		b.api.closeAll()
