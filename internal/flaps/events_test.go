@@ -3,6 +3,7 @@ package flaps
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,7 @@ func TestAddRequestedExit(t *testing.T) {
 		return NewEvent(at, EventExit, "stopped", ExitRequest(ExitEvent{RequestedStop: true}, at, 0))
 	}
 	stop := RequestEvent(at, EventStop, "stopping", nil)
+	metadata := NewEvent(at, EventMetadataUpdate, "stopping", nil)
 	for name, c := range map[string]struct {
 		events          []MachineEvent
 		exits, detailed bool
@@ -114,13 +116,16 @@ func TestAddRequestedExit(t *testing.T) {
 		"already stopped":    {[]MachineEvent{StartedEvent(at), exit(), stop}, false, false},
 		"never started":      {[]MachineEvent{RequestEvent(at, EventLaunch, "created", nil), stop}, false, false},
 		"no events":          {nil, false, false},
+		"metadata since":     {[]MachineEvent{StartedEvent(at), stop, metadata}, true, true},
+		"only requests left": {slices.Repeat([]MachineEvent{stop}, MaxMachineEvents), false, false},
+		"only metadata left": {slices.Repeat([]MachineEvent{metadata}, MaxMachineEvents), true, false},
 	} {
 		var m Machine
 		for _, ev := range c.events {
 			m.AddEvent(ev)
 		}
 		m.AddRequestedExit(exit())
-		if got := len(m.Events) > len(c.events); got != c.exits {
+		if got := len(m.Events) > 0 && m.Events[0].Type == EventExit; got != c.exits {
 			t.Errorf("%s: an exit recorded = %v, want %v", name, got, c.exits)
 		} else if got && (m.Events[0].Request != nil) != c.detailed {
 			t.Errorf("%s: exit = %+v, want its detail: %v", name, m.Events[0], c.detailed)
@@ -163,6 +168,7 @@ func TestAwaitingRestart(t *testing.T) {
 		"no policy":                {StateStopped, []MachineEvent{exit(false)}, false},
 		"unknown exit":             {StateStopped, []MachineEvent{{Type: EventExit}}, false},
 		"being started":            {StateStarting, []MachineEvent{exit(true)}, false},
+		"metadata since":           {StateStopped, []MachineEvent{exit(true), {Type: EventMetadataUpdate}}, true},
 		"stopped since":            {StateStopped, []MachineEvent{exit(true), {Type: EventStop}}, false},
 		"no events (never booted)": {StateStopped, nil, false},
 	} {

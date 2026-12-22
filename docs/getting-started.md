@@ -85,7 +85,7 @@ MID=$(curl -s -X POST "$BASE/v1/apps/demo/machines" \
 
 # Block until it is running.
 curl -s "$BASE/v1/apps/demo/machines/$MID/wait?state=started"
-# => {"ok":true}
+# => {"ok":true,"state":"started","event_id":"…","version":"…"}
 
 # Inspect it.
 curl -s "$BASE/v1/apps/demo/machines/$MID" | jq '{id, state, instance_id}'

@@ -78,6 +78,9 @@ const (
 	EventSuspension = "suspension"
 	EventUpdate     = "update"
 	EventExit       = "exit"
+	// EventMetadataUpdate is a write of the machine's metadata; its status is
+	// the state the machine is in.
+	EventMetadataUpdate = "metadata_update"
 )
 
 // EventStatusPending is the status of the first steps of a version; every other
@@ -168,13 +171,24 @@ func (m *Machine) AddEvent(ev MachineEvent) {
 	}
 }
 
+// lifecycleEvents returns the events of what the machine went through, newest
+// first. A write of its metadata, which may come at any moment, is not one.
+func (m *Machine) lifecycleEvents() []MachineEvent {
+	return slices.DeleteFunc(slices.Clone(m.Events), func(ev MachineEvent) bool {
+		return ev.Type == EventMetadataUpdate
+	})
+}
+
 // AddRequestedExit records ev, the exit of the process that a stop or a restart
 // has ended, unless the machine was not running: then nothing exited. An exit
 // that no recorded request asked for (the proxy's autostop, see the server's
 // StopMachine) keeps no detail, because Fly's is not known.
 func (m *Machine) AddRequestedExit(ev MachineEvent) {
-	running := false
-	for _, before := range m.Events {
+	events := m.lifecycleEvents()
+	// When metadata writes have pushed every other event out, it was running for
+	// all that is known.
+	running := len(m.Events) == MaxMachineEvents && len(events) < len(m.Events)
+	for _, before := range events {
 		if before.Source != EventSourceUser {
 			running = before.Status == string(StateStarted) || before.Status == string(StateSuspended)
 			break
@@ -183,7 +197,7 @@ func (m *Machine) AddRequestedExit(ev MachineEvent) {
 	if !running {
 		return
 	}
-	if m.Events[0].Source != EventSourceUser {
+	if len(events) == 0 || events[0].Source != EventSourceUser {
 		ev.Request = nil
 	}
 	m.AddEvent(ev)
@@ -205,9 +219,10 @@ func (m *Machine) VersionEvents() []MachineEvent {
 // policy starts it again: its process ended on its own, and nothing has been
 // asked of the machine since.
 func (m *Machine) AwaitingRestart() bool {
-	if m.State != StateStopped || len(m.Events) == 0 {
+	events := m.lifecycleEvents()
+	if m.State != StateStopped || len(events) == 0 {
 		return false
 	}
-	last := m.Events[0]
+	last := events[0]
 	return last.Type == EventExit && last.Request != nil && last.Request.ExitEvent != nil && last.Request.ExitEvent.Restarting
 }

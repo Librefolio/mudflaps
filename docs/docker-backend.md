@@ -122,6 +122,10 @@ decides:
 - it does not: the machine settles in `stopped` (exit code 0) or `failed` (any
   other code, or an OOM kill).
 
+A suspended machine's `CLOCK_MONOTONIC` goes on counting here, while on Fly it
+stands still (measured 2026-12-22): presumably because Fly suspends the whole
+machine, and `docker pause` only the container's processes.
+
 The machine's process is PID 1 of its container, so a signal it does not handle
 does not end it: it is killed, with exit code 137, when the timeout is over. On
 Fly a process with no handler for the `SIGINT` of a restart ended at once, with
