@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/intentius/mudflaps/internal/flaps"
+	"github.com/intentius/mudflaps/internal/store"
 )
 
 // The states of a deleted volume, as Fly reports them: the delete answers
@@ -29,7 +30,7 @@ func (s *Server) destroyedVolume(app, vol string) (flaps.Volume, bool) {
 		return flaps.Volume{}, false
 	}
 	d.Volume.State = volumeWaitingForDetach
-	if !now.Before(d.DeletedAt.Add(s.volumeDestroyDelay)) {
+	if !now.Before(d.DeletedAt.Add(d.DetachDelay)) {
 		d.Volume.State = volumePendingDestroy
 	}
 	return d.Volume, true
@@ -45,7 +46,7 @@ func (s *Server) withDestroyedVolumes(app string, vols []flaps.Volume) []flaps.V
 	}
 	for _, d := range kept {
 		d.Volume.State = volumeSchedulingDestroy
-		if !now.Before(d.DeletedAt.Add(s.volumeDestroyDelay)) {
+		if !now.Before(d.DeletedAt.Add(d.DetachDelay)) {
 			d.Volume.State = volumePendingDestroy
 		}
 		vols = append(vols, d.Volume)
@@ -55,13 +56,14 @@ func (s *Server) withDestroyedVolumes(app string, vols []flaps.Volume) []flaps.V
 }
 
 // keepDestroyedVolume records a volume just deleted, so that reads still show
-// it for destroyedVolumeRetention, when the server has a VolumeDestroyDelay.
+// it for destroyedVolumeRetention, when the app has a VolumeDestroyDelay.
 func (s *Server) keepDestroyedVolume(app string, v flaps.Volume) {
-	if s.volumeDestroyDelay <= 0 {
+	delay, _ := s.delay(app, store.VolumeDestroyDelay)
+	if delay <= 0 {
 		return
 	}
 	now := s.clk.Now()
-	if err := s.store.KeepDestroyedVolume(app, v, now, now.Add(destroyedVolumeRetention)); err != nil {
+	if err := s.store.KeepDestroyedVolume(app, v, now, delay, now.Add(destroyedVolumeRetention)); err != nil {
 		s.log.Debug("destroyed volume not kept", "app", app, "volume", v.ID, "err", err)
 	}
 }

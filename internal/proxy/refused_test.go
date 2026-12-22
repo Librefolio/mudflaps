@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/intentius/mudflaps/internal/flaps"
+	"github.com/intentius/mudflaps/internal/store"
 )
 
 // TestRefusedRetry: with RefusedRetry the proxy tries a machine that refuses
@@ -52,5 +53,39 @@ func TestRefusedRetry(t *testing.T) {
 	}()
 	if resp, body := r.get("late.localhost", "/"); resp.StatusCode != http.StatusOK || body != "late" {
 		t.Fatalf("machine listening late = %d %q, want 200 late", resp.StatusCode, body)
+	}
+}
+
+// TestRefusedRetryOfOneApp: an app's own retry wins over the proxy's, and
+// reaches the connection of its requests alone.
+func TestRefusedRetryOfOneApp(t *testing.T) {
+	const retry = time.Second
+	for name, c := range map[string]struct {
+		all  time.Duration
+		own  store.Delays
+		want time.Duration
+	}{
+		"only this app":     {0, store.Delays{store.ProxyRefusedRetry: retry}, retry},
+		"every other app":   {retry, store.Delays{store.ProxyRefusedRetry: 0}, 0},
+		"none of its own":   {retry, nil, retry},
+		"another delay set": {0, store.Delays{store.SecretsWait: retry}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, Config{RefusedRetry: c.all})
+			for app, want := range map[string]time.Duration{"own": c.want, "other": c.all} {
+				r.app(app)
+				r.machine(app, "x", flaps.StateStarted, nil) // nothing listens
+				if app == "own" {
+					r.st.SetAppDelays(app, c.own)
+				}
+				start := time.Now()
+				if resp, _ := r.get(app+".localhost", "/"); resp.StatusCode != http.StatusBadGateway {
+					t.Fatalf("%s = %d, want 502", app, resp.StatusCode)
+				}
+				if took := time.Since(start); took < want || (want == 0 && took >= retry) {
+					t.Fatalf("the 502 of %s came after %s, want it after a retry of %s", app, took, want)
+				}
+			}
+		})
 	}
 }

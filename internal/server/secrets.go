@@ -19,8 +19,8 @@ import (
 
 // awaitSecretsVersion holds a read of the secrets that asks for a min_version
 // until the secrets version reaches it, and reports whether the read may
-// answer. As on Fly, one not reached within s.secretsWait answers 500 with the
-// error of a proxy. A min_version that is not a number is ignored: what Fly
+// answer. As on Fly, one not reached within the app's SecretsWait answers 500
+// with the error of a proxy. A min_version that is not a number is ignored: what Fly
 // answers to it has not been measured.
 func (s *Server) awaitSecretsVersion(w http.ResponseWriter, r *http.Request) bool {
 	want, err := strconv.ParseUint(r.URL.Query().Get("min_version"), 10, 64)
@@ -29,7 +29,8 @@ func (s *Server) awaitSecretsVersion(w http.ResponseWriter, r *http.Request) boo
 	}
 	// Like a wait, the deadline is on the injected clock and the polling in
 	// real time.
-	deadline := s.clk.Now().Add(s.secretsWait)
+	wait, _ := s.delay(r.PathValue("app"), store.SecretsWait)
+	deadline := s.clk.Now().Add(wait)
 	for {
 		version, err := s.store.SecretsVersion(r.PathValue("app"))
 		if s.handleSecretLookup(w, err) {

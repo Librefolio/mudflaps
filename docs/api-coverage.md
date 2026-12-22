@@ -67,6 +67,9 @@ rather than a misleading success.
 | DELETE | `/_mudflaps/apps/{app}/machines/{id}/host_status` | Withdraw it: back to what the backend observes (mudflaps-only). |
 | PUT | `/_mudflaps/apps/{app}/volumes/{vol}/host_status` | Inject a volume's host status (mudflaps-only). |
 | DELETE | `/_mudflaps/apps/{app}/volumes/{vol}/host_status` | Withdraw it (mudflaps-only). |
+| GET | `/_mudflaps/apps/{app}/delays` | The delays set for one app (mudflaps-only). |
+| PUT | `/_mudflaps/apps/{app}/delays` | Set Fly's delays for one app, in place of those set before (mudflaps-only). |
+| DELETE | `/_mudflaps/apps/{app}/delays` | Withdraw them (mudflaps-only). |
 
 ## Roadmap
 

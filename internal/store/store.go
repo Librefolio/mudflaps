@@ -69,6 +69,9 @@ type Store struct {
 	// secretsVersion).
 	secretsWrites uint64
 	secretsDrift  func() uint64
+	// appDelays holds, by app name, the delays set for one app (see
+	// SetAppDelays).
+	appDelays map[string]Delays
 }
 
 type appEntry struct {
@@ -264,6 +267,7 @@ func (s *Store) DeleteApp(name string) error {
 		return ErrAppNotFound
 	}
 	delete(s.apps, name)
+	delete(s.appDelays, name)
 	for key, keyed := range s.idempotency {
 		if keyed == e {
 			delete(s.idempotency, key)

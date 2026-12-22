@@ -17,7 +17,7 @@ curl http://web.localhost:8080/      # app "web"
 | `-proxy-addr` | `MUDFLAPS_PROXY_ADDR` | off | Address the proxy listens on. |
 | `-proxy-domain` | `MUDFLAPS_PROXY_DOMAIN` | `localhost` | App `<name>` answers on `<name>.<domain>`. |
 | `-proxy-idle` | `MUDFLAPS_PROXY_IDLE` | `5m` | Autostop period (see below). |
-| `-proxy-refused-retry` | `MUDFLAPS_PROXY_REFUSED_RETRY` | `0` | How long a machine that refuses the connection is tried again before the `502` (Fly: about 36 s). |
+| `-proxy-refused-retry` | `MUDFLAPS_PROXY_REFUSED_RETRY` | `0` | How long a machine that refuses the connection is tried again before the `502` (Fly: about 36 s). It can also be [set for one app](fidelity.md#flys-delays-for-one-app). |
 
 The proxy needs a backend that runs machines; with `memory` mudflaps refuses to
 start.

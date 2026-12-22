@@ -157,6 +157,37 @@ The spec documents no code for this; mudflaps follows the gRPC-style
 versions, leases) and a destroy with `?force=true` still work. Creating a
 machine that mounts a volume on such a host is not refused yet.
 
+## Fly's delays for one app
+
+On Fly many operations answer before they are done. mudflaps does them at once
+unless a setting says otherwise, and a setting slows down every app. To test how
+a client waits without slowing down the rest, a control route sets the same
+delays for one app:
+
+```sh
+curl -X PUT "$BASE/_mudflaps/apps/demo/delays" -d '{"update_promote_delay":"3s","secrets_wait":"29s"}'
+curl "$BASE/_mudflaps/apps/demo/delays"             # what is set for this app
+curl -X DELETE "$BASE/_mudflaps/apps/demo/delays"   # withdraw
+```
+
+| Name | Same as | Measured on Fly |
+| --- | --- | --- |
+| `update_promote_delay` | `-update-promote-delay` | about 3 s |
+| `created_settle_delay` | `-created-settle-delay` | 3.2 s |
+| `volume_destroy_delay` | `-volume-destroy-delay` | 10.5 s |
+| `snapshot_delay` | `-snapshot-delay` | 35–39 s |
+| `certificate_issue_delay` | `-certificate-issue-delay` | — |
+| `secrets_wait` | `-secrets-wait` | 29 s |
+| `proxy_refused_retry` | `-proxy-refused-retry` | about 36 s |
+
+The values are Go durations, `0s` included, and win over the settings; a delay
+not named keeps the setting's value. A `PUT` replaces what was set before. The
+app need not exist yet, so the delays can hold from its creation, and they go
+away when it is deleted. An operation keeps the delay it was requested with,
+whatever is set or withdrawn meanwhile. The pace of the secrets version
+(`-secrets-version-rate`) has no value of its own per app, since all apps share
+that version.
+
 ## Machine config
 
 A machine's `config` reads back as the client sent it. mudflaps models the

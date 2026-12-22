@@ -129,6 +129,12 @@ type Machine struct {
 	// machine keeps its version and config (see the server's
 	// UpdatePromoteDelay). Internal.
 	Pending *PendingUpdate `json:"-"`
+
+	// SettleDelay is how long after its creation a machine created with
+	// skip_launch moves from created to stopped, before which it cannot be
+	// started, or nil if it stays created (see the server's
+	// CreatedSettleDelay). Internal.
+	SettleDelay *time.Duration `json:"-"`
 }
 
 // PendingUpdate is an update waiting to be promoted: the version it makes, the
@@ -435,6 +441,9 @@ type CertificateDetailResponse struct {
 	// RequestedAt is when the ACME certificate was requested; its issuance is
 	// measured from it. Internal: not part of the wire contract.
 	RequestedAt time.Time `json:"-"`
+	// IssueDelay is how long after RequestedAt it is issued, or nil if it
+	// never is. Internal too.
+	IssueDelay *time.Duration `json:"-"`
 }
 
 // CertificateDetail is one certificate of a hostname: Fly's own (source
@@ -564,6 +573,10 @@ type VolumeSnapshot struct {
 	RetentionDays *int   `json:"retention_days"`
 	// State is always null in Fly's list; the phase is in Status.
 	State *string `json:"state"`
+
+	// Delay is how long the list shows the snapshot being taken (see the
+	// server's snapshotPhases). Internal.
+	Delay time.Duration `json:"-"`
 }
 
 // CreateVolumeSnapshotResponse is what Fly answers to POST

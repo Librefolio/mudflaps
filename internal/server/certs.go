@@ -21,16 +21,16 @@ const certificateLifetime = 90 * 24 * time.Hour
 
 // certificate is a stored certificate as a client reads it now. Its status is
 // worked out at each read from when it was requested, on the clock, with no
-// timer: pending validation until s.certIssueDelay has passed (forever when it
-// is nil), then active, configured and with Fly's ACME certificate.
+// timer: pending validation until its IssueDelay has passed (forever when it is
+// nil), then active, configured and with Fly's ACME certificate.
 func (s *Server) certificate(c flaps.CertificateDetailResponse) flaps.CertificateDetailResponse {
 	c.Configured = false
 	c.Status = flaps.CertificatePendingValidation
 	c.Certificates = []flaps.CertificateDetail{}
-	if s.certIssueDelay == nil {
+	if c.IssueDelay == nil {
 		return c
 	}
-	issued := c.RequestedAt.Add(*s.certIssueDelay)
+	issued := c.RequestedAt.Add(*c.IssueDelay)
 	if s.clk.Now().Before(issued) {
 		return c
 	}
@@ -107,8 +107,11 @@ func (s *Server) createAcmeCertificate(w http.ResponseWriter, r *http.Request) {
 		AcmeRequested: true,
 		RequestedAt:   s.clk.Now(),
 	}
+	if d, ok := s.delay(app, store.CertificateIssueDelay); ok {
+		cert.IssueDelay = &d
+	}
 	if prev, err := s.store.GetCertificate(app, req.Hostname); err == nil {
-		cert.RequestedAt = prev.RequestedAt
+		cert.RequestedAt, cert.IssueDelay = prev.RequestedAt, prev.IssueDelay
 	}
 	created, err := s.store.SetCertificate(app, cert)
 	if err != nil {

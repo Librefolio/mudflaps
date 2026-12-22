@@ -59,6 +59,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The store keeps what a client injects apart from what the backend observes;
   the injected status wins until `DELETE` on the same route withdraws it.
   `/_mudflaps/health` lists these routes under `control`.
+- Fly's delays for one app: `PUT /_mudflaps/apps/{app}/delays` sets, by name,
+  the delays that otherwise hold for every app (`update_promote_delay`,
+  `created_settle_delay`, `volume_destroy_delay`, `snapshot_delay`,
+  `certificate_issue_delay`, `secrets_wait`, `proxy_refused_retry`), so a test
+  can wait as on Fly while the others stay fast. It can be sent before the app
+  exists; `GET` reads the delays set, `DELETE` withdraws them, and deleting the
+  app does too.
 - Machines carry `version` (the same value as `instance_id`), and an update
   with a `current_version` that is no longer the machine's answers `409`
   without changing it. `lease_ttl` on create takes a lease and returns its
