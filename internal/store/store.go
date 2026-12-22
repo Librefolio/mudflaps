@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/intentius/mudflaps/internal/clock"
 	"github.com/intentius/mudflaps/internal/flaps"
 	"github.com/intentius/mudflaps/internal/id"
 )
@@ -63,14 +64,18 @@ type Store struct {
 	// allHosts is the backend's view of every host at once (see
 	// SetAllHostsStatus); "" until it says something.
 	allHosts flaps.HostStatus
+	// secretsWrites counts the changes to any app's secrets, and secretsDrift,
+	// when set, is how far the secrets version has moved besides them (see
+	// secretsVersion).
+	secretsWrites uint64
+	secretsDrift  func() uint64
 }
 
 type appEntry struct {
-	app        flaps.App
-	machines   map[string]*flaps.Machine
-	volumes    map[string]*flaps.Volume
-	secrets    map[string]*flaps.AppSecret
-	secretsVer uint64
+	app      flaps.App
+	machines map[string]*flaps.Machine
+	volumes  map[string]*flaps.Volume
+	secrets  map[string]*flaps.AppSecret
 	// secretValues holds the secrets' values for backends that run real
 	// workloads. Memory only: the API never returns them.
 	secretValues map[string]string
@@ -825,8 +830,34 @@ func cloneSnapshot(snap flaps.VolumeSnapshot) flaps.VolumeSnapshot {
 // workloads they run (SecretValues); no API response carries them and nothing
 // writes them to disk.
 
-// SetSecret records (or replaces) a secret and bumps the app's secrets
-// version. It returns the stored metadata (never a value) and the new version.
+// MoveSecretsVersion makes the secrets version grow by perSecond from now on,
+// besides the one of each change, as Fly's does.
+func (s *Store) MoveSecretsVersion(clk clock.Clock, perSecond float64) {
+	start := clk.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.secretsDrift = func() uint64 { return uint64(clk.Now().Sub(start).Seconds() * perSecond) }
+}
+
+// secretsVersion is the secrets version now. As on Fly there is one for all
+// apps: a change to any app's secrets moves it by one. Callers hold s.mu.
+func (s *Store) secretsVersion() uint64 {
+	v := s.secretsWrites
+	if s.secretsDrift != nil {
+		v += s.secretsDrift()
+	}
+	return v
+}
+
+// nextSecretsVersion is the version of a change to an app's secrets. Callers
+// hold s.mu for writing.
+func (s *Store) nextSecretsVersion() uint64 {
+	s.secretsWrites++
+	return s.secretsVersion()
+}
+
+// SetSecret records (or replaces) a secret under a new secrets version. It
+// returns the stored metadata (never a value) and that version.
 func (s *Store) SetSecret(app, name, value, now string) (flaps.AppSecret, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -835,12 +866,11 @@ func (s *Store) SetSecret(app, name, value, now string) (flaps.AppSecret, uint64
 		return flaps.AppSecret{}, 0, ErrAppNotFound
 	}
 	sec := e.setSecret(name, value, now)
-	e.secretsVer++
-	return *cloneSecret(sec), e.secretsVer, nil
+	return *cloneSecret(sec), s.nextSecretsVersion(), nil
 }
 
-// setSecret stores one secret's metadata and value; callers hold s.mu and bump
-// the version.
+// setSecret stores one secret's metadata and value; callers hold s.mu and take
+// the next version.
 func (e *appEntry) setSecret(name, value, now string) *flaps.AppSecret {
 	created := now
 	if existing, ok := e.secrets[name]; ok && existing.CreatedAt != nil {
@@ -889,15 +919,15 @@ func (s *Store) SecretValues(app, machineID string) (map[string]string, error) {
 	return maps.Clone(s.apps[app].versionSecrets[machineID]), nil
 }
 
-// SecretsVersion returns the app's current secrets version.
+// SecretsVersion returns the secrets version now, for an app that exists: the
+// same for all of them.
 func (s *Store) SecretsVersion(app string) (uint64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	e, ok := s.apps[app]
-	if !ok {
+	if _, ok := s.apps[app]; !ok {
 		return 0, ErrAppNotFound
 	}
-	return e.secretsVer, nil
+	return s.secretsVersion(), nil
 }
 
 // GetSecret returns a secret's metadata (never a value).
@@ -950,13 +980,13 @@ func (s *Store) UpdateSecrets(app string, values map[string]*string, now string)
 		}
 		e.setSecret(name, *value, now)
 	}
-	e.secretsVer++
+	version := s.nextSecretsVersion()
 	out := make([]flaps.AppSecret, 0, len(e.secrets))
 	for _, sec := range e.secrets {
 		out = append(out, *cloneSecret(sec))
 	}
 	slices.SortFunc(out, func(a, b flaps.AppSecret) int { return strings.Compare(a.Name, b.Name) })
-	return out, e.secretsVer, nil
+	return out, version, nil
 }
 
 // DeleteSecret removes a secret and bumps the version, returning the new version.
@@ -972,8 +1002,7 @@ func (s *Store) DeleteSecret(app, name string) (uint64, error) {
 	}
 	delete(e.secrets, name)
 	delete(e.secretValues, name)
-	e.secretsVer++
-	return e.secretsVer, nil
+	return s.nextSecretsVersion(), nil
 }
 
 func cloneSecret(sec *flaps.AppSecret) *flaps.AppSecret {

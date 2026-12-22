@@ -47,9 +47,9 @@ rather than a misleading success.
 | PUT | `/v1/apps/{app}/volumes/{vol}/extend` | Grow a volume (never shrink); answers `{needs_restart, volume}`. |
 | PUT | `/v1/apps/{app}/volumes/{vol}` | Update a volume. |
 | DELETE | `/v1/apps/{app}/volumes/{vol}` | Delete a volume; answers it `destroyed` (readable for a while with `-volume-destroy-delay`). |
-| GET | `/v1/apps/{app}/secrets` | List secrets (names + digests; never values). |
+| GET | `/v1/apps/{app}/secrets` | List secrets (names + digests; never values); `?min_version=` waits for a secrets version. |
 | POST | `/v1/apps/{app}/secrets` | Set and delete secrets in bulk, atomically, under one new version; answers with the values it set, as Fly does. |
-| GET | `/v1/apps/{app}/secrets/{name}` | Get a secret's metadata (never its value). |
+| GET | `/v1/apps/{app}/secrets/{name}` | Get a secret's metadata (never its value); `?min_version=` as above. |
 | POST | `/v1/apps/{app}/secrets/{name}` | Set a secret (apply-only; stores a digest); `201`. |
 | DELETE | `/v1/apps/{app}/secrets/{name}` | Delete a secret. |
 | GET | `/v1/apps/{app}/ip_assignments` | List allocated IPs. |
