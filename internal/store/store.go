@@ -73,8 +73,11 @@ type appEntry struct {
 	// secretValues holds the secrets' values for backends that run real
 	// workloads. Memory only: the API never returns them.
 	secretValues map[string]string
-	ips          map[string]*flaps.IPAssignment
-	certs        map[string]*flaps.CertificateDetailResponse
+	// versionSecrets holds, by machine ID, the values each machine's current
+	// version runs with (see takeSecrets).
+	versionSecrets map[string]map[string]string
+	ips            map[string]*flaps.IPAssignment
+	certs          map[string]*flaps.CertificateDetailResponse
 	// snapshots outlive their volume until they expire.
 	snapshots map[string]*storedSnapshot
 	// destroyed are deleted volumes still shown (see KeepDestroyedVolume).
@@ -281,6 +284,7 @@ func (s *Store) CreateMachine(app string, m flaps.Machine) (flaps.Machine, error
 	m.HostStatus = s.effectiveHost(e.hosts[machineHostKey(m.ID)])
 	stored := cloneMachine(&m)
 	e.machines[m.ID] = stored
+	e.takeSecrets(stored)
 	e.syncAttachments(stored)
 	e.markInitialized(stored)
 	return *cloneMachine(stored), nil
@@ -326,6 +330,7 @@ func (s *Store) DeleteMachine(app, id string) error {
 	}
 	delete(e.machines, id)
 	delete(e.hosts, machineHostKey(id))
+	delete(e.versionSecrets, id)
 	e.detachAll(id)
 	return nil
 }
@@ -360,6 +365,9 @@ func (s *Store) UpdateMachine(app, id string, fn func(m *flaps.Machine) error) (
 			*m = *before
 			return flaps.Machine{}, err
 		}
+	}
+	if m.InstanceID != before.InstanceID {
+		e.takeSecrets(m)
 	}
 	e.syncAttachments(m)
 	e.markInitialized(m)
@@ -825,16 +833,30 @@ func secretDigest(value string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// SecretValues returns a copy of the app's secret values with the secrets
-// version they belong to — for a backend to inject into a machine.
-func (s *Store) SecretValues(app string) (map[string]string, uint64, error) {
+// takeSecrets gives a machine whose version is new the secret values the app
+// has now, or none with SkipSecrets. The version keeps them for as long as it
+// lasts, as on Fly: however often it boots, secrets set later reach the
+// machine only with its next version. Callers hold s.mu.
+func (e *appEntry) takeSecrets(m *flaps.Machine) {
+	if m.SkipSecrets {
+		delete(e.versionSecrets, m.ID)
+		return
+	}
+	if e.versionSecrets == nil {
+		e.versionSecrets = make(map[string]map[string]string)
+	}
+	e.versionSecrets[m.ID] = maps.Clone(e.secretValues)
+}
+
+// SecretValues returns a copy of the secret values a machine's current version
+// runs with — for a backend to inject into it.
+func (s *Store) SecretValues(app, machineID string) (map[string]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	e, ok := s.apps[app]
-	if !ok {
-		return nil, 0, ErrAppNotFound
+	if _, err := s.lookup(app, machineID); err != nil {
+		return nil, err
 	}
-	return maps.Clone(e.secretValues), e.secretsVer, nil
+	return maps.Clone(s.apps[app].versionSecrets[machineID]), nil
 }
 
 // SecretsVersion returns the app's current secrets version.

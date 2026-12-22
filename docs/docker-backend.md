@@ -67,8 +67,10 @@ A machine's container is built from its config:
 - `env`, plus the app's secrets (unless `skip_secrets`), plus `FLY_APP_NAME`,
   `FLY_MACHINE_ID`, `FLY_ALLOC_ID`, `FLY_REGION`, `FLY_PRIVATE_IP`,
   `FLY_IMAGE_REF`, `FLY_MACHINE_VERSION` and `FLY_VM_MEMORY_MB`. Later sources
-  win: `FLY_*`, then `env`, then secrets. Secret values are passed when the
-  container is (re)created and never written to disk by mudflaps.
+  win: `FLY_*`, then `env`, then secrets. The secrets are those the app had when
+  the machine's version was made: a restart or a stop and start keeps them, an
+  update takes the current ones. Their values are passed when the container is
+  (re)created and never written to disk by mudflaps.
 - `init.exec` replaces the image's entrypoint and command; otherwise
   `init.entrypoint` and `init.cmd` set them (Docker's rule: overriding the
   entrypoint drops the image's command). `init.tty` allocates a TTY.

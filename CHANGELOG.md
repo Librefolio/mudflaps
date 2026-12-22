@@ -236,7 +236,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Destroying a machine that is already `destroying` succeeds without doing
   anything, as the spec describes (it answered `412` without `force`).
 - Secret values are now kept in memory (never returned by a read, never
-  written to disk), so a backend that runs workloads can inject them.
+  written to disk), so a backend that runs workloads can inject them. As on
+  Fly, a machine runs with those the app had when its version was made: a
+  restart or a stop and start keeps them, and an update brings the new ones.
 - `POST /v1/apps/{app}/volumes/{vol}/snapshots` answered with no body, as the
   spec documents. Fly answers with the backup record of the snapshot it
   starts, and mudflaps now does too: `{"Msg": {"backup": {...}}}`, the

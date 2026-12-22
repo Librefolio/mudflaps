@@ -120,8 +120,8 @@ type Machine struct {
 	Events []MachineEvent `json:"events,omitempty"`
 
 	// MinSecretsVersion and SkipSecrets come from the create or update request
-	// and tell a backend which app secrets the machine runs with. Internal: not
-	// part of the wire contract.
+	// and say which app secrets the machine's version runs with (see the
+	// store's SecretValues). Internal: not part of the wire contract.
 	MinSecretsVersion *uint64 `json:"-"`
 	SkipSecrets       bool    `json:"-"`
 

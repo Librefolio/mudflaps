@@ -141,7 +141,10 @@ func TestCreateWithoutSecrets(t *testing.T) {
 	b, st := openBackend(t, fd)
 	_, _, _ = st.SetSecret("demo", "TOKEN", "x", "t")
 	m := newMachine(t, st, "m1", `{"image": "app:1"}`, flaps.StateCreating)
-	if _, err := st.UpdateMachine("demo", m.ID, func(m *flaps.Machine) error { m.SkipSecrets = true; return nil }); err != nil {
+	if _, err := st.UpdateMachine("demo", m.ID, func(m *flaps.Machine) error {
+		m.InstanceID, m.SkipSecrets = "INST2", true
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	b.Create("demo", "m1")
@@ -154,6 +157,69 @@ func TestCreateWithoutSecrets(t *testing.T) {
 	if slices.Contains(fd.callLog(), "POST /images/create") {
 		t.Fatal("pulled an image that was present")
 	}
+}
+
+// TestSecretsChangeWithTheVersion: as on Fly, a restart and a stop and start
+// boot the machine with the secrets its version was made with; only an update
+// brings the new ones — those of its own moment, even if it does not launch.
+func TestSecretsChangeWithTheVersion(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.images["app:1"] = true
+	b, st := openBackend(t, fd)
+	set := func(value string) {
+		t.Helper()
+		if _, _, err := st.SetSecret("demo", "TOKEN", value, "t"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(when, value string) {
+		t.Helper()
+		if env := fd.container("mf-demo-m1").Spec.Env; !slices.Contains(env, "TOKEN="+value) {
+			t.Fatalf("%s: env = %v, want TOKEN=%s", when, env, value)
+		}
+	}
+	update := func(instance string, launch bool, state flaps.MachineState) {
+		t.Helper()
+		if _, err := st.UpdateMachine("demo", "m1", func(m *flaps.Machine) error {
+			m.InstanceID, m.State = instance, flaps.StateReplacing
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		b.Update("demo", "m1", launch)
+		waitState(t, st, "m1", state)
+	}
+
+	set("one")
+	newMachine(t, st, "m1", `{"image": "app:1"}`, flaps.StateCreating)
+	set("two")
+	b.Create("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStarted)
+	want("at creation", "one")
+
+	setState(t, st, "m1", flaps.StateStarting)
+	b.Restart("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStarted)
+	want("after a restart", "one")
+
+	setState(t, st, "m1", flaps.StateStopping)
+	b.Stop("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStopped)
+	setState(t, st, "m1", flaps.StateStarting)
+	b.Start("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStarted)
+	want("after a stop and a start", "one")
+
+	update("INST2", true, flaps.StateStarted)
+	want("after an update", "two")
+
+	set("three")
+	update("INST3", false, flaps.StateStopped)
+	set("four")
+	setState(t, st, "m1", flaps.StateStarting)
+	b.Start("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStarted)
+	want("started after an update without launch", "three")
 }
 
 // A pull that fails, the failure-injection sentinel, and a config that

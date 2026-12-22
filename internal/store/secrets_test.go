@@ -2,13 +2,14 @@ package store
 
 import (
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/intentius/mudflaps/internal/flaps"
 )
 
-// TestSecretValuesStayInMemory: the values reach SecretValues (a copy) and
-// follow sets, bulk updates and deletes, while the metadata never carries
+// TestSecretValuesStayInMemory: the values reach SecretValues (a copy), as
+// sets, bulk updates and deletes left them, while the metadata never carries
 // them.
 func TestSecretValuesStayInMemory(t *testing.T) {
 	s := New()
@@ -29,19 +30,82 @@ func TestSecretValuesStayInMemory(t *testing.T) {
 	if _, err := s.DeleteSecret("demo", "C"); err != nil {
 		t.Fatal(err)
 	}
-	values, version, err := s.SecretValues("demo")
-	if err != nil || version != 4 || len(values) != 1 || values["B"] != "beta" {
-		t.Fatalf("SecretValues = %v, %d, %v; want {B: beta} at version 4", values, version, err)
+	if _, err := s.CreateMachine("demo", flaps.Machine{ID: "m1", InstanceID: "I1"}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := s.SecretValues("demo", "m1")
+	if err != nil || len(values) != 1 || values["B"] != "beta" {
+		t.Fatalf("SecretValues = %v, %v; want {B: beta}", values, err)
 	}
 	values["B"] = "mutated"
-	if again, _, _ := s.SecretValues("demo"); again["B"] != "beta" {
+	if again, _ := s.SecretValues("demo", "m1"); again["B"] != "beta" {
 		t.Fatal("SecretValues returned the stored map, not a copy")
 	}
 	if v, err := s.SecretsVersion("demo"); v != 4 || err != nil {
 		t.Fatalf("SecretsVersion = %d, %v", v, err)
 	}
-	if _, _, err := s.SecretValues("nope"); !errors.Is(err, ErrAppNotFound) {
+	if _, err := s.SecretValues("nope", "m1"); !errors.Is(err, ErrAppNotFound) {
 		t.Fatalf("SecretValues of a missing app = %v", err)
+	}
+	if _, err := s.SecretValues("demo", "nope"); !errors.Is(err, ErrMachineNotFound) {
+		t.Fatalf("SecretValues of a missing machine = %v", err)
+	}
+}
+
+// TestSecretValuesBelongToTheVersion: a machine keeps the secrets its version
+// was made with, whatever is set, changed or deleted later, until an update
+// makes a new version.
+func TestSecretValuesBelongToTheVersion(t *testing.T) {
+	s := New()
+	if _, err := s.CreateApp(flaps.App{Name: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(name, value string) {
+		t.Helper()
+		if _, _, err := s.SetSecret("demo", name, value, "t"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update := func(fn func(m *flaps.Machine)) {
+		t.Helper()
+		if _, err := s.UpdateMachine("demo", "m1", func(m *flaps.Machine) error { fn(m); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(when string, want map[string]string) {
+		t.Helper()
+		if got, err := s.SecretValues("demo", "m1"); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("%s: values = %v, %v; want %v", when, got, err, want)
+		}
+	}
+
+	set("A", "a1")
+	set("B", "b1")
+	if _, err := s.CreateMachine("demo", flaps.Machine{ID: "m1", InstanceID: "I1", State: flaps.StateCreated}); err != nil {
+		t.Fatal(err)
+	}
+	born := map[string]string{"A": "a1", "B": "b1"}
+	set("A", "a2")
+	set("C", "c1")
+	if _, err := s.DeleteSecret("demo", "B"); err != nil {
+		t.Fatal(err)
+	}
+	want("after the secrets changed", born)
+	update(func(m *flaps.Machine) { m.State = flaps.StateStarted })
+	want("after a change of state", born)
+
+	update(func(m *flaps.Machine) { m.InstanceID = "I2" })
+	want("with a new version", map[string]string{"A": "a2", "C": "c1"})
+	update(func(m *flaps.Machine) { m.InstanceID, m.SkipSecrets = "I3", true })
+	want("with a version that skips them", nil)
+	update(func(m *flaps.Machine) { m.InstanceID, m.SkipSecrets = "I4", false })
+	want("with a version that takes them again", map[string]string{"A": "a2", "C": "c1"})
+
+	if err := s.DeleteMachine("demo", "m1"); err != nil {
+		t.Fatal(err)
+	}
+	if kept := s.apps["demo"].versionSecrets; len(kept) != 0 {
+		t.Fatalf("a deleted machine left its values: %v", kept)
 	}
 }
 

@@ -272,7 +272,10 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	}
 
 	// As on Fly, a stop and a start give a fresh root filesystem; the volume
-	// keeps its data.
+	// keeps its data, and the machine the secrets of its version.
+	if _, _, err := st.SetSecret("demo", "SECRET_TOKEN", "later", "now"); err != nil {
+		t.Fatal(err)
+	}
 	execOK(t, b, "m1", "/machine", "write", "/scratch/marker", "rootfs")
 	setState(t, st, "m1", flaps.StateStopping)
 	b.Stop("demo", "m1")
@@ -285,6 +288,9 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	}
 	if got := execOK(t, b, "m1", "/machine", "cat", "/data/kept"); got.Stdout != "persisted" {
 		t.Fatalf("volume data after stop and start = %q", got.Stdout)
+	}
+	if got := execOK(t, b, "m1", "/machine", "env", "SECRET_TOKEN"); got.Stdout != "t0k3n\n" {
+		t.Fatalf("secret env after stop and start = %q, want the version's", got.Stdout)
 	}
 
 	// A suspend and a resume keep it.

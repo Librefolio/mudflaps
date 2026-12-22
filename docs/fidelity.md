@@ -391,10 +391,15 @@ without them. Every change bumps the app's
 secrets version. `POST .../secrets/{name}` answers `201`. `POST .../secrets`
 takes `{"values": {name: value}}`, where a `null` value deletes that secret, and
 applies the whole batch atomically under a single new version; an invalid batch
-(no values, an empty name) changes nothing. Its answer lists every secret of the
-app after the change; the spec does not say whether real Fly lists all of them
-or only the ones the batch touched. The deprecated `Version` member the spec
-still shows next to `version` is not sent.
+(no values, an empty name) changes nothing.
+
+A machine runs with the secrets the app had when its version was made. As on Fly
+(measured 2026-12-21 and 2026-12-22), a restart, a stop and start, or a process
+that exits and is started again, all boot it with those same values, however
+many secrets have changed since: only an update brings the new ones. Two cases
+have not been measured: in mudflaps a create or update with `skip_launch` takes
+the secrets of its own moment, not those of the start that follows, and an
+update that waits (`-update-promote-delay`) takes them when it is promoted.
 
 ## Lists and pagination
 
