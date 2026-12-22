@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/netip"
 	"slices"
 	"strings"
@@ -64,11 +65,10 @@ type Store struct {
 	// allHosts is the backend's view of every host at once (see
 	// SetAllHostsStatus); "" until it says something.
 	allHosts flaps.HostStatus
-	// secretsWrites counts the changes to any app's secrets, and secretsDrift,
-	// when set, is how far the secrets version has moved besides them (see
-	// secretsVersion).
+	// secretsWrites counts the changes to any app's secrets, and secretsDrift
+	// is how the secrets version moves besides them (see secretsVersion).
 	secretsWrites uint64
-	secretsDrift  func() uint64
+	secretsDrift  secretsDrift
 	// appDelays holds, by app name, the delays set for one app (see
 	// SetAppDelays).
 	appDelays map[string]Delays
@@ -841,20 +841,54 @@ func cloneSnapshot(snap flaps.VolumeSnapshot) flaps.VolumeSnapshot {
 // MoveSecretsVersion makes the secrets version grow by perSecond from now on,
 // besides the one of each change, as Fly's does.
 func (s *Store) MoveSecretsVersion(clk clock.Clock, perSecond float64) {
-	start := clk.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.secretsDrift = func() uint64 { return uint64(clk.Now().Sub(start).Seconds() * perSecond) }
+	s.secretsDrift = secretsDrift{clk: clk, start: clk.Now(), perSecond: perSecond}
+}
+
+// secretsDrift is the growth of the secrets version on its own since start:
+// none, for the zero value.
+type secretsDrift struct {
+	clk       clock.Clock
+	start     time.Time
+	perSecond float64
+}
+
+func (d secretsDrift) elapsed() time.Duration {
+	if d.clk == nil {
+		return 0
+	}
+	return d.clk.Now().Sub(d.start)
+}
+
+func (d secretsDrift) now() uint64 { return uint64(d.elapsed().Seconds() * d.perSecond) }
+
+// until is how long the growth takes to reach by, rounded up to a millisecond;
+// ok is false if it never does, or not within the longest time.Duration.
+func (d secretsDrift) until(by uint64) (wait time.Duration, ok bool) {
+	ms := math.Ceil(float64(by) / d.perSecond * 1000) // +Inf if it does not grow
+	if ms >= float64(math.MaxInt64/time.Millisecond) {
+		return 0, false
+	}
+	return max(0, time.Duration(ms)*time.Millisecond-d.elapsed()), true
 }
 
 // secretsVersion is the secrets version now. As on Fly there is one for all
 // apps: a change to any app's secrets moves it by one. Callers hold s.mu.
 func (s *Store) secretsVersion() uint64 {
-	v := s.secretsWrites
-	if s.secretsDrift != nil {
-		v += s.secretsDrift()
+	return s.secretsWrites + s.secretsDrift.now()
+}
+
+// SecretsVersionIn returns how long the secrets version takes to reach version
+// with no further change to any secrets, zero if it already has; ok is false if
+// it never does.
+func (s *Store) SecretsVersionIn(version uint64) (wait time.Duration, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if version <= s.secretsVersion() {
+		return 0, true
 	}
-	return v
+	return s.secretsDrift.until(version - s.secretsWrites)
 }
 
 // nextSecretsVersion is the version of a change to an app's secrets. Callers

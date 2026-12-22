@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/intentius/mudflaps/internal/clock"
 	"github.com/intentius/mudflaps/internal/flaps"
 )
 
@@ -127,31 +129,102 @@ func TestSecretsWait(t *testing.T) {
 	}
 }
 
-// TestSecretsVersionRate: a version ahead comes on its own, for reads and
-// updates alike.
+// TestSecretsVersionRate: a version ahead comes on its own.
 func TestSecretsVersionRate(t *testing.T) {
 	h := newHarnessWith(t, Options{SecretsVersionRate: 8})
-	m := h.createStartedMachine("demo")
+	h.createStartedMachine("demo")
 	ahead := h.setSecret("demo", "TOKEN") + 80
-	update := func() int {
-		t.Helper()
-		code, _ := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID, flaps.CreateMachineRequest{
-			Config: &flaps.MachineConfig{Image: "nginx:2"}, MinSecretsVersion: &ahead,
-		}, nil)
-		return code
-	}
 	read := func() int {
 		t.Helper()
 		code, _ := h.do(http.MethodGet, fmt.Sprintf("/v1/apps/demo/secrets?min_version=%d", ahead), nil, nil)
 		return code
 	}
 	h.clk.Advance(9 * time.Second)
-	if r, u := read(), update(); r != http.StatusInternalServerError || u != http.StatusPreconditionFailed {
-		t.Fatalf("before the version comes: read %d, update %d; want 500 and 412", r, u)
+	if code := read(); code != http.StatusInternalServerError {
+		t.Fatalf("read before the version comes = %d, want 500", code)
 	}
 	h.clk.Advance(time.Second)
-	if r, u := read(), update(); r != http.StatusOK || u != http.StatusOK {
-		t.Fatalf("once the version is there: read %d, update %d; want 200 twice", r, u)
+	if code := read(); code != http.StatusOK {
+		t.Fatalf("read once the version is there = %d, want 200", code)
+	}
+}
+
+// TestUpdateWaitsForItsSecrets: as on Fly, an update that asks for a secrets
+// version still to come is accepted, and the machine reads replacing, its old
+// version in place, until that version is there; the new version has the
+// secrets of that moment. The promote delay is not added to the wait: the
+// longer of the two counts.
+func TestUpdateWaitsForItsSecrets(t *testing.T) {
+	const secretsIn = 10 * time.Second // 80 versions, at 8 a second
+	for _, c := range []struct{ promote, want time.Duration }{
+		{0, secretsIn}, {3 * time.Second, secretsIn}, {15 * time.Second, 15 * time.Second},
+	} {
+		t.Run(c.promote.String(), func(t *testing.T) {
+			clk := clock.NewFake(time.Time{})
+			s := New(Options{Version: "test", Clock: clk, SecretsVersionRate: 8, UpdatePromoteDelay: c.promote})
+			ts := httptest.NewServer(s.Handler())
+			t.Cleanup(ts.Close)
+			h := &harness{t: t, ts: ts, clk: clk}
+			m := h.createStartedMachine("demo")
+			ahead := h.setSecret("demo", "OLD") + 80
+			code, body := h.do(http.MethodPost, "/v1/apps/demo/machines/"+m.ID, flaps.CreateMachineRequest{
+				Config: &flaps.MachineConfig{Image: "nginx:2"}, MinSecretsVersion: &ahead,
+			}, nil)
+			var answer flaps.Machine
+			h.mustJSON(body, &answer)
+			if code != http.StatusOK || answer.State != flaps.StateCreated || answer.InstanceID == m.InstanceID {
+				t.Fatalf("update = %d %s, want 200 with a new version, created", code, body)
+			}
+			h.setSecret("demo", "NEW")
+
+			h.clk.Advance(c.want - time.Millisecond)
+			if got := h.getMachine("demo", m.ID); got.State != flaps.StateReplacing || got.InstanceID != m.InstanceID || got.Config.Image != m.Config.Image {
+				t.Fatalf("before the version comes: %s, instance %s, image %s; want replacing, the old ones", got.State, got.InstanceID, got.Config.Image)
+			}
+			if values, _ := s.store.SecretValues("demo", m.ID); values["NEW"] != "" {
+				t.Fatal("the old version was given the new secret")
+			}
+			h.clk.Advance(time.Millisecond)
+			if got := h.getMachine("demo", m.ID); got.InstanceID != answer.InstanceID || got.Config.Image != "nginx:2" {
+				t.Fatalf("once the version is there: instance %s, image %s; want the new ones", got.InstanceID, got.Config.Image)
+			}
+			if values, _ := s.store.SecretValues("demo", m.ID); values["NEW"] == "" {
+				t.Fatal("the new version lacks the secret set while it waited")
+			}
+			h.clk.Advance(time.Hour)
+			if got := h.getMachine("demo", m.ID); got.State != flaps.StateStarted {
+				t.Fatalf("in the end the machine is %s, want started", got.State)
+			}
+		})
+	}
+}
+
+// TestSecretsToComeRefused: with a version that moves, a create does not wait
+// for one to come, nor does an update that replaces nothing, nor any for one
+// too far to ever come.
+func TestSecretsToComeRefused(t *testing.T) {
+	h := newHarnessWith(t, Options{SecretsVersionRate: 8, UpdatePromoteDelay: time.Second})
+	started := h.createStartedMachine("demo")
+	created := h.machineIn("demo", flaps.CreateMachineRequest{SkipLaunch: true})
+	ahead, never := h.setSecret("demo", "TOKEN")+80, uint64(math.MaxUint64)
+	for name, c := range map[string]struct {
+		path string
+		req  flaps.CreateMachineRequest
+	}{
+		"create":                      {"", flaps.CreateMachineRequest{MinSecretsVersion: &ahead}},
+		"update of a created machine": {"/" + created.ID, flaps.CreateMachineRequest{MinSecretsVersion: &ahead, SkipLaunch: true}},
+		"update to the last version":  {"/" + started.ID, flaps.CreateMachineRequest{MinSecretsVersion: &never}},
+	} {
+		c.req.Config = &flaps.MachineConfig{Image: "nginx:2"}
+		code, body := h.do(http.MethodPost, "/v1/apps/demo/machines"+c.path, c.req, nil)
+		if code != http.StatusPreconditionFailed || !strings.Contains(string(body), "min_secrets_version") {
+			t.Errorf("%s = %d %s, want 412", name, code, body)
+		}
+	}
+	for state, before := range map[flaps.MachineState]flaps.Machine{flaps.StateStarted: started, flaps.StateCreated: created} {
+		if got := h.getMachine("demo", before.ID); got.InstanceID != before.InstanceID || got.State != state {
+			t.Errorf("a refused update left the %s machine %s, at version %s; it was at %s", state, got.State, got.InstanceID, before.InstanceID)
+		}
 	}
 }
 

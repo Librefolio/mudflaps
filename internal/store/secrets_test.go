@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"maps"
+	"math"
 	"testing"
 	"time"
 
@@ -247,4 +248,45 @@ func TestSecretsVersionMoves(t *testing.T) {
 	want(5)
 	clk.Advance(2 * time.Minute)
 	want(965)
+}
+
+// TestSecretsVersionIn: the time a version takes to come is the time after which
+// it is there, and is known only when the version moves on its own.
+func TestSecretsVersionIn(t *testing.T) {
+	for _, rate := range []float64{0, 0.3, 1, 7.7, 8, 1000} {
+		s := New()
+		if _, err := s.CreateApp(flaps.App{Name: "a"}); err != nil {
+			t.Fatal(err)
+		}
+		clk := clock.NewFake(time.Time{})
+		if rate > 0 {
+			s.MoveSecretsVersion(clk, rate)
+		}
+		clk.Advance(1234567 * time.Microsecond)
+		if _, _, err := s.SetSecret("a", "TOKEN", "x", "t"); err != nil {
+			t.Fatal(err)
+		}
+		now, _ := s.SecretsVersion("a")
+		if wait, ok := s.SecretsVersionIn(now); !ok || wait != 0 {
+			t.Fatalf("rate %v: the version now comes in %s, %v; want at once", rate, wait, ok)
+		}
+		wait, ok := s.SecretsVersionIn(now + 1000)
+		if ok != (rate > 0) {
+			t.Fatalf("rate %v: a version ahead comes = %v (in %s)", rate, ok, wait)
+		}
+		if !ok {
+			continue
+		}
+		clk.Advance(wait - 2*time.Millisecond)
+		if v, _ := s.SecretsVersion("a"); v >= now+1000 && rate < 500 {
+			t.Fatalf("rate %v: version %d before the %s it takes", rate, v-now, wait)
+		}
+		clk.Advance(3 * time.Millisecond)
+		if v, _ := s.SecretsVersion("a"); v < now+1000 {
+			t.Fatalf("rate %v: only %d versions after the %s that 1000 take", rate, v-now, wait)
+		}
+		if wait, ok := s.SecretsVersionIn(math.MaxUint64); ok {
+			t.Fatalf("rate %v: the last version comes in %s, want never", rate, wait)
+		}
+	}
 }

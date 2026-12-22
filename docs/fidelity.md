@@ -448,9 +448,8 @@ timestamps; it carries the new version twice, as `version` and `Version`.
 The values themselves stay in memory, never
 on disk, so a backend that runs workloads can inject them into machines.
 `min_secrets_version` on a machine create or update must not be newer than the
-secrets version (`412` otherwise; Fly accepts the update and holds the machine
-in `replacing` until the version comes); `skip_secrets` runs the machine
-without them. `POST .../secrets/{name}` answers `201`. `POST .../secrets`
+secrets version (`412` otherwise, but see below for an update); `skip_secrets`
+runs the machine without them. `POST .../secrets/{name}` answers `201`. `POST .../secrets`
 takes `{"values": {name: value}}`, where a `null` value deletes that secret, and
 applies the whole batch atomically under a single new version; an invalid batch
 (no values, an empty name) changes nothing.
@@ -462,6 +461,17 @@ consecutive. On Fly it also moves on its own: +1268 in about 3 minutes and
 `-secrets-version-rate` (`MUDFLAPS_SECRETS_VERSION_RATE`, versions a second;
 about `8` for Fly's pace) does the same here; unset or `0`, only changes move
 it.
+
+An update whose `min_secrets_version` is still to come is accepted by Fly, which
+holds the machine in `replacing`, the old version still running, until the
+secrets version gets there: 113–116 s for one 1000 ahead. mudflaps does the same
+when the version moves on its own (`-secrets-version-rate`): the update is
+promoted when the version it asks for is due, or after `-update-promote-delay`
+if that is longer. When that is, is worked out at the request, so secrets
+changed meanwhile do not bring it forward. Without a rate the version might
+never come, and the update answers `412`. So do, at any rate, a create, and an
+update with `skip_launch` of a machine still `created`: what Fly does there has
+not been measured.
 
 A read of the secrets with `?min_version=N` (the list, or one secret) answers
 at once if the version has reached `N`. If not, Fly holds the call and in the
@@ -479,7 +489,8 @@ that exits and is started again, all boot it with those same values, however
 many secrets have changed since: only an update brings the new ones. Two cases
 have not been measured: in mudflaps a create or update with `skip_launch` takes
 the secrets of its own moment, not those of the start that follows, and an
-update that waits (`-update-promote-delay`) takes them when it is promoted.
+update that waits (`-update-promote-delay`, or a `min_secrets_version` still to
+come) takes them when it is promoted.
 
 ## Lists and pagination
 

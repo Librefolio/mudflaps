@@ -147,7 +147,9 @@ type Options struct {
 	CreatedSettleDelay *time.Duration
 	// SecretsVersionRate makes the secrets version, which all apps share, grow
 	// by this many a second besides the one of each change, as on Fly (about 8
-	// there). Zero (the default) moves it only with the changes.
+	// there). An update that asks for a version still to come then waits for
+	// it, replacing. Zero (the default) moves it only with the changes, and
+	// such an update is refused.
 	SecretsVersionRate float64
 	// SecretsWait holds a read of the secrets that asks for a min_version not
 	// reached yet for up to this long before it gives up, as Fly does (29 s
@@ -589,7 +591,9 @@ func (s *Server) createMachine(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if s.rejectFutureSecrets(w, app, req.MinSecretsVersion) {
+	// What Fly does with a create that asks for secrets still to come has not
+	// been measured: it is refused.
+	if _, refusal := s.secretsDue(app, req.MinSecretsVersion); s.handleFailedPrecondition(w, refusal) {
 		return
 	}
 	if msg := deprecatedRegion(req.Region); msg != "" {
@@ -741,7 +745,8 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if s.rejectFutureSecrets(w, app, req.MinSecretsVersion) {
+	secretsIn, noSecrets := s.secretsDue(app, req.MinSecretsVersion)
+	if secretsIn == 0 && s.handleFailedPrecondition(w, noSecrets) {
 		return
 	}
 	// By default version churn is synchronous, matching flaps: minting the new
@@ -751,11 +756,14 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	// .../wait?instance_id=<new>&state=started. With an UpdatePromoteDelay the
 	// update is asynchronous, as on Fly: the response carries the new version,
 	// created, while the machine keeps the old one, replacing, until
-	// promoteUpdate swaps them.
+	// promoteUpdate swaps them. So is, whatever the delay, one that asks for a
+	// secrets version still to come: it is promoted when that one is due, as
+	// it stood at the request.
 	newInstance := id.Instance()
 	asked := s.clk.Now()
 	now := asked.UTC().Format(time.RFC3339Nano)
 	promoteDelay, _ := s.delay(app, store.UpdatePromoteDelay)
+	promoteDelay = max(promoteDelay, secretsIn)
 	launch, deferred := false, false
 	updated, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
 		if err := checkHost("machine", m.HostStatus); err != nil {
@@ -773,6 +781,9 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 		}
 		state := flaps.StateReplacing
 		if req.SkipLaunch && from == flaps.StateCreated {
+			if noSecrets != nil { // nothing is replaced, so nothing waits
+				return noSecrets
+			}
 			state = flaps.StateCreated
 		}
 		launch = !req.SkipLaunch && !restsAfterUpdate[from]
@@ -793,7 +804,7 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if s.handleHostDown(w, err) || s.handleVolumeHeld(w, err) || s.handleLookupError(w, err) {
+	if s.handleFailedPrecondition(w, err) || s.handleHostDown(w, err) || s.handleVolumeHeld(w, err) || s.handleLookupError(w, err) {
 		return
 	}
 	if deferred {
@@ -1567,20 +1578,25 @@ func (s *Server) touch(app, mID string) {
 	})
 }
 
-// rejectFutureSecrets writes a 412 failed_precondition, and reports true, when
-// a create or update asks for a secrets version not reached yet. mudflaps
-// applies secrets at once, so any version the API has returned is satisfied.
-func (s *Server) rejectFutureSecrets(w http.ResponseWriter, app string, minVersion *uint64) bool {
+// secretsDue tells a create or an update that asks for minVersion of the secrets
+// how long that takes to come: zero if it is there already. Until then refusal
+// is the 412 of a request that cannot wait for it, and wait is zero if the
+// version does not come on its own.
+func (s *Server) secretsDue(app string, minVersion *uint64) (wait time.Duration, refusal error) {
 	if minVersion == nil {
-		return false
+		return 0, nil
 	}
 	current, err := s.store.SecretsVersion(app)
 	if err != nil || *minVersion <= current {
-		return false
+		return 0, nil
 	}
-	s.writeError(w, http.StatusPreconditionFailed, fmt.Sprintf(
-		"failed_precondition: min_secrets_version %d is newer than the secrets version %d", *minVersion, current))
-	return true
+	refusal = failedPrecondition(fmt.Sprintf(
+		"min_secrets_version %d is newer than the secrets version %d", *minVersion, current))
+	wait, comes := s.store.SecretsVersionIn(*minVersion)
+	if comes && wait == 0 { // it has come just now
+		return 0, nil
+	}
+	return wait, refusal
 }
 
 // handleFailedPrecondition writes a 412 when err is a failedPrecondition and
