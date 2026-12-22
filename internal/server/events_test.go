@@ -132,7 +132,7 @@ func TestMachineEventsRoute(t *testing.T) {
 		h.settle("demo", m.ID, "start", flaps.StateStarted)
 	}
 	all := h.events("demo", m.ID, "?limit=50")
-	for query, want := range map[string]int{"": 20, "?limit=": 20, "?limit=2": 2, "?limit=21": 21, "?limit=50": 50, "?limit=1000": 50} {
+	for query, want := range map[string]int{"": 20, "?limit=": 20, "?limit=2": 2, "?limit=21": 21, "?limit=50": 50, "?limit=0": 20} {
 		if got := h.events("demo", m.ID, query); len(got) != want || history(got) != history(all[:want]) {
 			t.Fatalf("events%s lists %d: %s; want the newest %d", query, len(got), history(got), want)
 		}
@@ -237,9 +237,15 @@ func TestMachineEventsInHealth(t *testing.T) {
 func TestMachineEventsErrors(t *testing.T) {
 	h := newHarness(t)
 	m := h.createStartedMachine("demo")
-	for _, limit := range []string{"0", "-1", "ten"} {
-		if code, body := h.do(http.MethodGet, fmt.Sprintf("/v1/apps/demo/machines/%s/events?limit=%s", m.ID, limit), nil, nil); code != http.StatusBadRequest {
-			t.Fatalf("limit=%s = %d %s, want 400", limit, code, body)
+	outside := "invalid_argument: invalid ListMachineEventsRequest.Limit: value must be inside range (0, 50]"
+	for limit, want := range map[string]string{
+		"51": outside, "100": outside, "-1": outside, "ten": "invalid limit: it must be a number",
+	} {
+		code, body := h.do(http.MethodGet, fmt.Sprintf("/v1/apps/demo/machines/%s/events?limit=%s", m.ID, limit), nil, nil)
+		var refusal flaps.ErrorResponse
+		h.mustJSON(body, &refusal)
+		if code != http.StatusBadRequest || refusal.Error != want {
+			t.Fatalf("limit=%s = %d %s, want 400 %q", limit, code, body, want)
 		}
 	}
 	for _, path := range []string{"/v1/apps/demo/machines/gone/events", "/v1/apps/none/machines/" + m.ID + "/events"} {

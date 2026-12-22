@@ -82,7 +82,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   machine again, and how many times it already had. As on Fly, a machine read
   carries the newest 5 of its current version.
 - `GET /v1/apps/{app}/machines/{id}/events` lists a machine's events, newest
-  first: 20 by default, up to 50 with `limit`, those of its current version.
+  first: 20 by default, up to 50 with `limit`, those of its current version. As
+  on Fly a higher `limit` answers `400`, and 0 is no limit.
 - `min_secrets_version` and `skip_secrets` on machine create and update; a
   `min_secrets_version` newer than the secrets version answers `412`, unless an
   update can wait for it (see `-secrets-version-rate`).

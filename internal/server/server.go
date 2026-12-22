@@ -707,19 +707,30 @@ const defaultEventsLimit = 20
 
 // machineEvents lists a machine's events, newest first: as on Fly, only those
 // of its current version, so an update starts the list anew. ?limit= asks for
-// up to flaps.MaxMachineEvents of them.
+// up to flaps.MaxMachineEvents of them; as on Fly, more is refused and 0 is no
+// limit at all.
 func (s *Server) machineEvents(w http.ResponseWriter, r *http.Request) {
-	p, err := parsePage(r, defaultEventsLimit, flaps.MaxMachineEvents, true, false)
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, "invalid limit: it must be a positive number")
-		return
+	limit := defaultEventsLimit
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		switch {
+		case err != nil:
+			s.writeError(w, http.StatusBadRequest, "invalid limit: it must be a number")
+			return
+		case n < 0 || n > flaps.MaxMachineEvents:
+			s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
+				"invalid_argument: invalid ListMachineEventsRequest.Limit: value must be inside range (0, %d]", flaps.MaxMachineEvents))
+			return
+		case n > 0:
+			limit = n
+		}
 	}
 	m, err := s.store.GetMachine(r.PathValue("app"), r.PathValue("id"))
 	if s.handleLookupError(w, err) {
 		return
 	}
 	events := m.VersionEvents()
-	writeJSON(w, http.StatusOK, events[:min(len(events), p.limit)])
+	writeJSON(w, http.StatusOK, events[:min(len(events), limit)])
 }
 
 // errVersionMismatch rejects an update whose current_version is no longer the
