@@ -155,12 +155,20 @@ func startStack(t *testing.T, idle time.Duration) *stack {
 // mutate.
 func startStackWith(t *testing.T, idle time.Duration, mutate func(*docker.Config)) *stack {
 	t.Helper()
+	// Not t.TempDir, whose path has the test's name in it: with a long one the
+	// path of a machine's /.fly/api socket is over the 107 bytes a Unix socket
+	// may have, and the machine fails to boot.
+	dataDir, err := os.MkdirTemp("", "mudflaps-itest-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
 	cfg := docker.Config{
 		Host:      itHost,
 		Prefix:    strings.TrimPrefix(itNamespace, "itest-") + "-",
 		Namespace: itNamespace,
 		Platform:  "linux/amd64",
-		DataDir:   t.TempDir(),
+		DataDir:   dataDir,
 	}
 	if mutate != nil {
 		mutate(&cfg)
