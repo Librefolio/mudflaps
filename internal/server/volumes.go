@@ -200,7 +200,7 @@ func (s *Server) listVolumeSnapshots(w http.ResponseWriter, r *http.Request) {
 	if s.handleVolumeLookup(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.snapshotPhases(snaps, now))
+	writeJSON(w, http.StatusOK, snapshotPhases(snaps, now))
 }
 
 // createVolumeSnapshot handles POST .../volumes/{vol}/snapshots: take a
@@ -233,6 +233,7 @@ func (s *Server) createVolumeSnapshot(w http.ResponseWriter, r *http.Request) {
 		Status:        "created",
 		RetentionDays: &days,
 	}
+	snap.Delay, _ = s.delay(app, store.SnapshotDelay)
 	if b, ok := s.backend.(backend.Snapshotter); ok {
 		size, digest, err := b.SnapshotVolume(r.Context(), app, v, snap.ID, expiresAt)
 		if err != nil {

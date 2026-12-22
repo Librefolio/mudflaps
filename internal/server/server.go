@@ -96,6 +96,9 @@ var controlPaths = []string{
 	"DELETE /_mudflaps/apps/{app}/machines/{id}/host_status",
 	"PUT /_mudflaps/apps/{app}/volumes/{vol}/host_status",
 	"DELETE /_mudflaps/apps/{app}/volumes/{vol}/host_status",
+	"GET /_mudflaps/apps/{app}/delays",
+	"PUT /_mudflaps/apps/{app}/delays",
+	"DELETE /_mudflaps/apps/{app}/delays",
 }
 
 // unimplementedPaths is empty: every documented Machines endpoint mudflaps
@@ -154,9 +157,6 @@ type Options struct {
 
 // Server holds the mudflaps state and serves the API.
 type Server struct {
-	// volumeDestroyDelay is Options.VolumeDestroyDelay.
-	volumeDestroyDelay time.Duration
-
 	version     string
 	clk         clock.Clock
 	log         *slog.Logger
@@ -166,15 +166,9 @@ type Server struct {
 	backendName string
 	proxy       *proxy.Proxy
 	leaseTTL    time.Duration
-	// updatePromoteDelay is Options.UpdatePromoteDelay.
-	updatePromoteDelay time.Duration
-	// certIssueDelay is Options.CertificateIssueDelay: nil never issues.
-	certIssueDelay *time.Duration
-	snapshotDelay  time.Duration // Options.SnapshotDelay
-	mux            *http.ServeMux
-	// createdSettleDelay is Options.CreatedSettleDelay: nil never settles.
-	createdSettleDelay *time.Duration
-	secretsWait        time.Duration // Options.SecretsWait
+	// delays are the ones Options sets for every app (see delay).
+	delays store.Delays
+	mux    *http.ServeMux
 }
 
 // backendNames lists the backends Open accepts, the default first.
@@ -331,17 +325,9 @@ func newServer(opts Options, st *store.Store, be backend.Backend) *Server {
 		backend:     be,
 		backendName: opts.Backend,
 		leaseTTL:    opts.LeaseTTL,
-
-		updatePromoteDelay: opts.UpdatePromoteDelay,
-
-		certIssueDelay: opts.CertificateIssueDelay,
-
-		createdSettleDelay: opts.CreatedSettleDelay,
+		delays:      optionDelays(opts),
 	}
-	s.volumeDestroyDelay = opts.VolumeDestroyDelay
 	s.routes()
-	s.snapshotDelay = opts.SnapshotDelay
-	s.secretsWait = opts.SecretsWait
 	return s
 }
 
@@ -452,6 +438,9 @@ func (s *Server) routes() {
 	mux.HandleFunc("DELETE /_mudflaps/apps/{app}/machines/{id}/host_status", s.withdrawMachineHostStatus)
 	mux.HandleFunc("PUT /_mudflaps/apps/{app}/volumes/{vol}/host_status", s.injectVolumeHostStatus)
 	mux.HandleFunc("DELETE /_mudflaps/apps/{app}/volumes/{vol}/host_status", s.withdrawVolumeHostStatus)
+	mux.HandleFunc("GET /_mudflaps/apps/{app}/delays", s.appDelays)
+	mux.HandleFunc("PUT /_mudflaps/apps/{app}/delays", s.injectDelays)
+	mux.HandleFunc("DELETE /_mudflaps/apps/{app}/delays", s.withdrawDelays)
 
 	// Endpoints on the roadmap answer honestly with 501 so a client can tell
 	// "not built yet" from "wrong URL".
@@ -631,6 +620,9 @@ func (s *Server) createMachine(w http.ResponseWriter, r *http.Request) {
 	if m.Name == "" {
 		m.Name = "machine-" + m.ID
 	}
+	if d, ok := s.delay(app, store.CreatedSettleDelay); ok && req.SkipLaunch {
+		m.SettleDelay = &d
+	}
 	created, err := s.store.CreateMachine(app, m)
 	if s.handleVolumeHeld(w, err) {
 		return
@@ -651,7 +643,7 @@ func (s *Server) createMachine(w http.ResponseWriter, r *http.Request) {
 	}
 	if !req.SkipLaunch {
 		s.backend.Create(app, created.ID)
-	} else if d := s.createdSettleDelay; d != nil {
+	} else if d := m.SettleDelay; d != nil {
 		s.clk.AfterFunc(*d, func() { s.settleCreated(app, created.ID) })
 	}
 	writeJSON(w, http.StatusOK, created)
@@ -756,6 +748,7 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	// promoteUpdate swaps them.
 	newInstance := id.Instance()
 	now := s.clk.Now().UTC().Format(time.RFC3339Nano)
+	promoteDelay, _ := s.delay(app, store.UpdatePromoteDelay)
 	launch, deferred := false, false
 	updated, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
 		if err := checkHost("machine", m.HostStatus); err != nil {
@@ -776,7 +769,7 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 			state = flaps.StateCreated
 		}
 		launch = !req.SkipLaunch && !restsAfterUpdate[from]
-		if s.updatePromoteDelay > 0 && state == flaps.StateReplacing {
+		if promoteDelay > 0 && state == flaps.StateReplacing {
 			m.Pending = &flaps.PendingUpdate{InstanceID: newInstance, Request: req, From: from}
 			m.State = flaps.StateReplacing
 			m.UpdatedAt = now
@@ -795,7 +788,7 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if deferred {
-		s.clk.AfterFunc(s.updatePromoteDelay, func() { s.promoteUpdate(app, mID, newInstance) })
+		s.clk.AfterFunc(promoteDelay, func() { s.promoteUpdate(app, mID, newInstance) })
 		writeJSON(w, http.StatusOK, pendingVersion(updated))
 		return
 	}
@@ -954,7 +947,7 @@ func (s *Server) deleteMachine(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startMachine(w http.ResponseWriter, r *http.Request) {
 	// Start returns a MachineStartResponse (with the previous state), matching
 	// fly-go/flaps.
-	if prev, ok := s.transition(w, r, flaps.StateStarting, s.startable, s.backend.Start); ok {
+	if prev, ok := s.transition(w, r, flaps.StateStarting, startable, s.backend.Start); ok {
 		writeJSON(w, http.StatusOK, flaps.MachineStartResponse{Status: "ok", PreviousState: string(prev)})
 	}
 }
@@ -1115,18 +1108,18 @@ type failedPrecondition string
 func (e failedPrecondition) Error() string { return "failed_precondition: " + string(e) }
 
 // restartable is Fly's precondition of a restart.
-func restartable(state flaps.MachineState) error {
-	if state == flaps.StateStarted || state == flaps.StateStopped {
+func restartable(m *flaps.Machine) error {
+	if m.State == flaps.StateStarted || m.State == flaps.StateStopped {
 		return nil
 	}
 	return failedPrecondition("unable to restart machine, not currently started or stopped")
 }
 
-// startable is Fly's precondition of a start, where created is a phase: with a
-// CreatedSettleDelay a created machine cannot be started until it has settled
-// in stopped.
-func (s *Server) startable(state flaps.MachineState) error {
-	if state == flaps.StateCreated && s.createdSettleDelay != nil {
+// startable is Fly's precondition of a start, where created is a phase: a
+// created machine with a SettleDelay cannot be started until it has settled in
+// stopped.
+func startable(m *flaps.Machine) error {
+	if m.State == flaps.StateCreated && m.SettleDelay != nil {
 		return failedPrecondition("unable to start machine from current state: 'created'")
 	}
 	return nil
@@ -1141,7 +1134,7 @@ func (s *Server) startable(state flaps.MachineState) error {
 // not spin while the update runs): the update may still leave it created.
 func (s *Server) settleCreated(app, mID string) {
 	again := false
-	_, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
+	m, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
 		if m.State == flaps.StateReplacing {
 			again = true
 			return nil
@@ -1167,7 +1160,7 @@ func (s *Server) settleCreated(app, mID string) {
 		return
 	}
 	if again {
-		s.clk.AfterFunc(max(*s.createdSettleDelay, createdSettleRecheck), func() { s.settleCreated(app, mID) })
+		s.clk.AfterFunc(max(*m.SettleDelay, createdSettleRecheck), func() { s.settleCreated(app, mID) })
 	}
 }
 
@@ -1176,12 +1169,12 @@ func (s *Server) settleCreated(app, mID string) {
 const createdSettleRecheck = 250 * time.Millisecond
 
 // transition sets a transient state and schedules the advance to rest. allowed,
-// when not nil, vets the machine's current state (after its host): an error
+// when not nil, vets the machine as it is (after its host): an error
 // that is a failedPrecondition answers 412 and changes nothing. It returns the
 // machine's previous state and whether it succeeded; on failure it has already
 // written the error response, and the caller writes the success body (which
 // differs per endpoint).
-func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient flaps.MachineState, allowed func(flaps.MachineState) error, advance func(app, id string)) (flaps.MachineState, bool) {
+func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient flaps.MachineState, allowed func(*flaps.Machine) error, advance func(app, id string)) (flaps.MachineState, bool) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	if s.rejectIfLeased(w, r, app, mID) {
 		return "", false
@@ -1195,7 +1188,7 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient fl
 			return err
 		}
 		if allowed != nil {
-			if err := allowed(m.State); err != nil {
+			if err := allowed(m); err != nil {
 				return err
 			}
 		}

@@ -69,7 +69,7 @@ func TestFlyAPISocket(t *testing.T) {
 			t.Fatalf("GET %s = %d %q, want it served", ok, code, body)
 		}
 	}
-	for _, denied := range []string{"/v1/apps/other/machines", "/v1/apps", "/v1/apps/demo-twin/machines", "/v1/orgs/personal/machines"} {
+	for _, denied := range []string{"/v1/apps/other/machines", "/v1/apps", "/v1/apps/demo-twin/machines", "/v1/orgs/personal/machines", "/_mudflaps/apps/demo/delays"} {
 		if code, _ := socketGet(t, sock, denied); code != http.StatusForbidden {
 			t.Fatalf("GET %s = %d, want 403", denied, code)
 		}

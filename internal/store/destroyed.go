@@ -9,10 +9,12 @@ import (
 )
 
 // DestroyedVolume is a volume the API has deleted but still shows, as Fly
-// does for a while: the volume as it was, and when it was deleted.
+// does for a while: the volume as it was, when it was deleted, and how long
+// after that it is detached.
 type DestroyedVolume struct {
-	Volume    flaps.Volume
-	DeletedAt time.Time
+	Volume      flaps.Volume
+	DeletedAt   time.Time
+	DetachDelay time.Duration
 	// until is when the store forgets it.
 	until time.Time
 }
@@ -20,7 +22,7 @@ type DestroyedVolume struct {
 // KeepDestroyedVolume records a deleted volume so that DestroyedVolume and
 // DestroyedVolumes still return it until until. Everything else sees no such
 // volume. Entries already past their until are dropped.
-func (s *Store) KeepDestroyedVolume(app string, v flaps.Volume, deletedAt, until time.Time) error {
+func (s *Store) KeepDestroyedVolume(app string, v flaps.Volume, deletedAt time.Time, detachDelay time.Duration, until time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.apps[app]
@@ -35,8 +37,14 @@ func (s *Store) KeepDestroyedVolume(app string, v flaps.Volume, deletedAt, until
 			delete(e.destroyed, id)
 		}
 	}
-	e.destroyed[v.ID] = &DestroyedVolume{Volume: *cloneVolume(&v), DeletedAt: deletedAt, until: until}
+	e.destroyed[v.ID] = &DestroyedVolume{Volume: *cloneVolume(&v), DeletedAt: deletedAt, DetachDelay: detachDelay, until: until}
 	return nil
+}
+
+func (d *DestroyedVolume) clone() DestroyedVolume {
+	c := *d
+	c.Volume = *cloneVolume(&d.Volume)
+	return c
 }
 
 // DestroyedVolume returns a copy of a deleted volume kept at now.
@@ -51,7 +59,7 @@ func (s *Store) DestroyedVolume(app, id string, now time.Time) (DestroyedVolume,
 	if !ok || !now.Before(d.until) {
 		return DestroyedVolume{}, false
 	}
-	return DestroyedVolume{Volume: *cloneVolume(&d.Volume), DeletedAt: d.DeletedAt, until: d.until}, true
+	return d.clone(), true
 }
 
 // DestroyedVolumes returns copies of the app's deleted volumes kept at now,
@@ -66,7 +74,7 @@ func (s *Store) DestroyedVolumes(app string, now time.Time) []DestroyedVolume {
 	var out []DestroyedVolume
 	for _, d := range e.destroyed {
 		if now.Before(d.until) {
-			out = append(out, DestroyedVolume{Volume: *cloneVolume(&d.Volume), DeletedAt: d.DeletedAt, until: d.until})
+			out = append(out, d.clone())
 		}
 	}
 	slices.SortFunc(out, func(a, b DestroyedVolume) int { return strings.Compare(a.Volume.ID, b.Volume.ID) })

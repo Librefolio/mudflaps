@@ -96,10 +96,6 @@ func New(cfg Config, st *store.Store, addr backend.Addresser, ctl Controller, cl
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	dial := (&net.Dialer{Timeout: dialTimeout}).DialContext
-	if cfg.RefusedRetry > 0 {
-		dial = retryRefused(dial, cfg.RefusedRetry)
-	}
 	return &Proxy{
 		cfg:   cfg,
 		store: st,
@@ -109,7 +105,7 @@ func New(cfg Config, st *store.Store, addr backend.Addresser, ctl Controller, cl
 		log:   log,
 		transport: &http.Transport{
 			Proxy:              nil,
-			DialContext:        dial,
+			DialContext:        retryRefused((&net.Dialer{Timeout: dialTimeout}).DialContext),
 			IdleConnTimeout:    cfg.IdleConnTimeout,
 			DisableCompression: true,
 		},
@@ -306,7 +302,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, t target, host s
 			p.fail(w, proxyError(http.StatusBadGateway, "PU02: failed to complete HTTP request to machine %s: %v", t.machine.ID, err))
 		},
 	}
-	rp.ServeHTTP(w, r)
+	rp.ServeHTTP(w, r.WithContext(p.withRefusedRetry(r.Context(), t.app)))
 }
 
 // setForwardedHeaders adds the request headers Fly's proxy sets.
