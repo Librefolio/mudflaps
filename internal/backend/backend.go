@@ -17,9 +17,9 @@
 // start, stop, restart, suspend, update, or exit for a process that ended on
 // its own — and the resulting state as Status); the memory backend records the
 // same events with Machine.AddEvent inside its own store update. Both backends
-// thus report the same history. The app's secret values, for a backend that injects them, come
-// from store.SecretValues; the machine's MinSecretsVersion and SkipSecrets say
-// whether it wants them.
+// thus report the same history. The secret values a machine runs with, for a
+// backend that injects them, come from store.SecretValues: those the app had
+// when the machine's version was made, or none with skip_secrets.
 package backend
 
 import (

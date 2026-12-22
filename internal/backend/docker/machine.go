@@ -280,12 +280,9 @@ func (b *Backend) boot(ctx context.Context, app, machineID, eventType string) er
 }
 
 func (b *Backend) bootContainer(ctx context.Context, app string, m flaps.Machine) error {
-	var secrets map[string]string
-	if !m.SkipSecrets {
-		var err error
-		if secrets, _, err = b.store.SecretValues(app); err != nil {
-			return err
-		}
+	secrets, err := b.store.SecretValues(app, m.ID)
+	if err != nil {
+		return err
 	}
 	plan, err := b.plan(app, m, secrets)
 	if err != nil {
