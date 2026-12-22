@@ -298,7 +298,7 @@ func (s *Server) StopMachine(app, id string, suspend bool) error {
 	if suspend {
 		s.backend.Suspend(app, id)
 	} else {
-		s.backend.Stop(app, id)
+		s.backend.Stop(app, id, flaps.StopOptions{})
 	}
 	return nil
 }
@@ -769,10 +769,14 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 		if err := checkHost("machine", m.HostStatus); err != nil {
 			return err
 		}
-		// While an update waits to be promoted, its version counts as the
-		// machine's too.
-		if req.CurrentVersion != "" && req.CurrentVersion != m.InstanceID &&
-			(m.Pending == nil || req.CurrentVersion != m.Pending.InstanceID) {
+		// While an update waits to be promoted its version is the machine's
+		// latest, though reads still show the old one: as on Fly, a second
+		// update that names that one is refused.
+		latest := m.InstanceID
+		if m.Pending != nil {
+			latest = m.Pending.InstanceID
+		}
+		if req.CurrentVersion != "" && req.CurrentVersion != latest {
 			return errVersionMismatch
 		}
 		from := m.State
@@ -982,30 +986,71 @@ func (s *Server) startMachine(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// stopMachine stops a machine as the optional body says, or else as
+// config.stop_config does.
 func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
-	// Accept the optional StopMachineInput (signal/timeout). mudflaps doesn't
-	// model real signals, but honoring the documented body shape means a client
-	// that sends one isn't rejected.
 	var in flaps.StopMachineInput
 	if r.ContentLength != 0 && !decodeJSON(w, r, &in) {
 		return
 	}
-	if _, ok := s.transition(w, r, flaps.StateStopping, stopRequested, nil, s.backend.Stop); ok {
+	how, err := stopOptions(in.Signal, in.Timeout)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	stop := func(app, id string) { s.backend.Stop(app, id, how) }
+	if _, ok := s.transition(w, r, flaps.StateStopping, stopRequested, nil, stop); ok {
 		writeJSON(w, http.StatusOK, struct{}{})
 	}
 }
+
+// restartSignal is what a restart stops a machine with when it names no signal:
+// on Fly SIGINT, whatever config.stop_config says.
+const restartSignal = "SIGINT"
 
 // restartMachine restarts a started or stopped machine; from any other state
 // Fly refuses it with 412, and so does mudflaps. As on Fly the machine reads
 // starting until it is started again, and the answer is {"ok": true}.
 func (s *Server) restartMachine(w http.ResponseWriter, r *http.Request) {
-	// force_stop is accepted (mudflaps settles instantly regardless).
-	_ = r.URL.Query().Get("force_stop")
-	if _, ok := s.transition(w, r, flaps.StateStarting, restartRequested, restartable, s.backend.Restart); ok {
+	// force_stop is accepted and ignored: what it changes on Fly has not been
+	// measured.
+	q := r.URL.Query()
+	how, err := stopOptions(defaultString(q.Get("signal"), restartSignal), q.Get("timeout"))
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	restart := func(app, id string) { s.backend.Restart(app, id, how) }
+	if _, ok := s.transition(w, r, flaps.StateStarting, restartRequested, restartable, restart); ok {
 		writeJSON(w, http.StatusOK, struct {
 			OK bool `json:"ok"`
 		}{true})
 	}
+}
+
+// stopSignals are the signals the spec lets a stop or a restart name.
+var stopSignals = []string{"SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGUSR1", "SIGUSR2", "SIGTERM"}
+
+// stopOptions reads the signal and the timeout of a stop or a restart, a Go
+// duration or a number of seconds. A timeout of zero is no timeout: it is what
+// fly-go sends with every stop when it is given none.
+func stopOptions(signal, timeout string) (flaps.StopOptions, error) {
+	how := flaps.StopOptions{Signal: signal}
+	if signal != "" && !slices.Contains(stopSignals, signal) {
+		return how, fmt.Errorf("invalid signal %q: it must be one of %s", signal, strings.Join(stopSignals, ", "))
+	}
+	if timeout == "" {
+		return how, nil
+	}
+	d, err := time.ParseDuration(timeout)
+	if n, notNumber := strconv.Atoi(timeout); notNumber == nil {
+		d, err = time.Duration(n)*time.Second, nil
+	}
+	if err != nil || d < 0 {
+		return how, fmt.Errorf("invalid timeout %q: it must be a duration or a number of seconds", timeout)
+	}
+	how.Timeout = d
+	return how, nil
 }
 
 // suspendMachine moves a machine suspending -> suspended. Resume is a normal
@@ -1116,11 +1161,16 @@ func (s *Server) execMachine(w http.ResponseWriter, r *http.Request) {
 }
 
 // psMachine handles GET .../ps with the backend's process list (the memory
-// backend reports a single pid-1 init).
+// backend reports a single pid-1 init). As on Fly, a machine being replaced is
+// refused, though its old version may still run; the answer is that of exec.
 func (s *Server) psMachine(w http.ResponseWriter, r *http.Request) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	m, err := s.store.GetMachine(app, mID)
 	if s.handleLookupError(w, err) || s.handleHostDown(w, checkHost("machine", m.HostStatus)) {
+		return
+	}
+	if m.State == flaps.StateReplacing {
+		s.writeError(w, http.StatusPreconditionFailed, "failed_precondition: machine not running")
 		return
 	}
 	procs, err := s.backend.Ps(r.Context(), app, mID)
@@ -1252,9 +1302,12 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient fl
 func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	// fly-go sends `state` repeated (any match satisfies the wait) and the
-	// version filter as `version`; accept `instance_id` too for spec
-	// completeness.
-	states := r.URL.Query()["state"]
+	// version filter as `version`; accept comma-separated states and
+	// `instance_id` too, as in the spec.
+	var states []string
+	for _, v := range r.URL.Query()["state"] {
+		states = append(states, strings.Split(v, ",")...)
+	}
 	if len(states) == 0 {
 		states = []string{string(flaps.StateStarted)}
 	}
@@ -1279,7 +1332,7 @@ func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrMachineNotFound):
 			// A destroyed machine that has been reaped counts as destroyed.
 			if slices.Contains(states, string(flaps.StateDestroyed)) {
-				writeJSON(w, http.StatusOK, flaps.WaitResponse{OK: true})
+				writeJSON(w, http.StatusOK, flaps.WaitResponse{OK: true, State: flaps.StateDestroyed})
 				return
 			}
 			s.writeError(w, http.StatusNotFound, "machine not found")
@@ -1292,7 +1345,11 @@ func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 			waitingOnCurrent, first = wantVersion != "" && wantVersion == m.InstanceID, false
 		}
 		if waitSatisfied(states, m.State) && (wantVersion == "" || wantVersion == m.InstanceID) {
-			writeJSON(w, http.StatusOK, flaps.WaitResponse{OK: true})
+			reached := flaps.WaitResponse{OK: true, State: m.State, Version: m.InstanceID}
+			if len(m.Events) > 0 {
+				reached.EventID = m.Events[0].ID
+			}
+			writeJSON(w, http.StatusOK, reached)
 			return
 		}
 		if waitingOnCurrent && m.InstanceID != wantVersion {
@@ -1300,7 +1357,8 @@ func (s *Server) waitMachine(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if s.clk.Now().After(deadline) {
-			s.writeError(w, http.StatusRequestTimeout, "timeout waiting for machine to reach "+strings.Join(states, "|"))
+			s.writeError(w, http.StatusRequestTimeout, fmt.Sprintf(
+				"deadline_exceeded: machine failed to reach desired state, %s, currently %s", strings.Join(states, "|"), m.State))
 			return
 		}
 		select {

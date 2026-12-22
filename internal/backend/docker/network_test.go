@@ -45,7 +45,7 @@ func TestMachineAddr(t *testing.T) {
 		t.Fatalf("MachineAddr = %q, %v", addr, err)
 	}
 	setState(t, st, "m1", flaps.StateStopping)
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	waitState(t, st, "m1", flaps.StateStopped)
 	if _, err := b.MachineAddr(t.Context(), "demo", "m1"); err == nil {
 		t.Fatal("a stopped machine has an address")

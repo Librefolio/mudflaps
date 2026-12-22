@@ -211,12 +211,12 @@ func TestSecretsChangeWithTheVersion(t *testing.T) {
 	want("at creation", "one")
 
 	setState(t, st, "m1", flaps.StateStarting)
-	b.Restart("demo", "m1")
+	b.Restart("demo", "m1", flaps.StopOptions{})
 	waitState(t, st, "m1", flaps.StateStarted)
 	want("after a restart", "one")
 
 	setState(t, st, "m1", flaps.StateStopping)
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	waitState(t, st, "m1", flaps.StateStopped)
 	setState(t, st, "m1", flaps.StateStarting)
 	b.Start("demo", "m1")
@@ -276,10 +276,11 @@ func TestLifecycle(t *testing.T) {
 	}
 
 	setState(t, st, "m1", flaps.StateStopping)
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	waitState(t, st, "m1", flaps.StateStopped)
-	if c := fd.container("mf-demo-m1"); c.State.Running || c.Spec.StopSignal != "SIGINT" || *c.Spec.StopTimeout != 3 {
-		t.Fatalf("after stop = %+v", c)
+	if c := fd.container("mf-demo-m1"); c.State.Running || c.Spec.StopSignal != "SIGINT" || *c.Spec.StopTimeout != 3 ||
+		!slices.Equal(c.Stops, []string{"/"}) {
+		t.Fatalf("after stop = %+v, want it stopped as its config says", c)
 	}
 
 	// A start after a stop boots a new container: a fresh root filesystem,
@@ -311,7 +312,7 @@ func TestLifecycle(t *testing.T) {
 
 	// A restart replaces the container, for a fresh root filesystem.
 	ask(t, st, "m1", flaps.EventRestart, flaps.StateStarting)
-	b.Restart("demo", "m1")
+	b.Restart("demo", "m1", flaps.StopOptions{})
 	m := waitState(t, st, "m1", flaps.StateStarted)
 	if got := history(m); !strings.HasSuffix(got, "suspension suspended, start started, restart asked, exit stopped, restart starting, start started") {
 		t.Fatalf("events = %s, want the resume, then the exit and the boot of the restart", got)
@@ -467,9 +468,9 @@ func TestOperationsKeepTheirOrder(t *testing.T) {
 	b, st := openBackend(t, fd)
 	newMachine(t, st, "m1", `{"image": "app:1"}`, flaps.StateCreating)
 	b.Create("demo", "m1")
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	b.Start("demo", "m1")
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	var m flaps.Machine
 	for deadline := time.Now().Add(settleTimeout); len(m.Events) < 4; time.Sleep(time.Millisecond) {
 		if m, _ = st.GetMachine("demo", "m1"); time.Now().After(deadline) {
@@ -528,9 +529,45 @@ func TestExecSignalPs(t *testing.T) {
 	}
 
 	setState(t, st, "m1", flaps.StateStopping)
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	waitState(t, st, "m1", flaps.StateStopped)
 	if _, err := b.Exec(ctx, "demo", "m1", flaps.MachineExecRequest{Cmd: "ls"}); err == nil {
 		t.Fatal("Exec in a stopped machine succeeded")
+	}
+}
+
+// TestStopOptions: the signal and the timeout a stop or a restart is told go to
+// Docker, in whole seconds; what it is not told is left to the container.
+func TestStopOptions(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.images["app:1"] = true
+	b, st := openBackend(t, fd)
+	newMachine(t, st, "m1", `{"image": "app:1", "stop_config": {"signal": "SIGTERM", "timeout": "10s"}}`, flaps.StateCreating)
+	b.Create("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStarted)
+	for _, c := range []struct {
+		how  flaps.StopOptions
+		want string
+	}{
+		{flaps.StopOptions{}, "/"},
+		{flaps.StopOptions{Signal: "SIGINT"}, "SIGINT/"},
+		{flaps.StopOptions{Signal: "SIGQUIT", Timeout: 1500 * time.Millisecond}, "SIGQUIT/2"},
+	} {
+		setState(t, st, "m1", flaps.StateStopping)
+		b.Stop("demo", "m1", c.how)
+		waitState(t, st, "m1", flaps.StateStopped)
+		setState(t, st, "m1", flaps.StateStarting)
+		b.Start("demo", "m1")
+		waitState(t, st, "m1", flaps.StateStarted)
+
+		setState(t, st, "m1", flaps.StateStarting)
+		b.Restart("demo", "m1", c.how)
+		waitState(t, st, "m1", flaps.StateStarted)
+		fd.mu.Lock()
+		if !slices.Equal(fd.stops, []string{c.want, c.want}) {
+			t.Errorf("stop and restart %+v = %q, want %q twice", c.how, fd.stops, c.want)
+		}
+		fd.stops = nil
+		fd.mu.Unlock()
 	}
 }

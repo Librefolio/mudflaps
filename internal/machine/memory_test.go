@@ -78,7 +78,7 @@ func TestAdvancerRecordsEvents(t *testing.T) {
 	if err := setState(s, flaps.StateStopping); err != nil {
 		t.Fatal(err)
 	}
-	a.Stop("demo", "m1")
+	a.Stop("demo", "m1", flaps.StopOptions{})
 	clk.Advance(time.Hour)
 
 	m, err := s.GetMachine("demo", "m1")

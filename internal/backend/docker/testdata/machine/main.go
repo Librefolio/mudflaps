@@ -2,7 +2,7 @@
 // a static binary that serves until it is told to stop, plus the few commands
 // the tests exec in it (its image is FROM scratch, so there is no shell).
 //
-//	machine [serve]          run until SIGTERM or SIGINT (then exit 0);
+//	machine [serve]          run until SIGTERM (then exit 0) or SIGINT (130);
 //	                         CRASH_AFTER=<duration> CRASH_CODE=<n> exit early;
 //	                         with PORT=<n>, serve HTTP there:
 //	                           /             "hello from <FLY_MACHINE_ID>"
@@ -84,8 +84,8 @@ func main() {
 	}
 }
 
-// serve waits for SIGTERM or SIGINT, or exits on its own after CRASH_AFTER
-// with CRASH_CODE; with PORT it also serves HTTP. As PID 1 it ignores the
+// serve waits for SIGTERM, and exits 0, or for SIGINT, and exits 130; or it
+// exits on its own after CRASH_AFTER with CRASH_CODE; with PORT it also serves HTTP. As PID 1 it ignores the
 // signals it does not handle.
 func serve() {
 	if port := os.Getenv("PORT"); port != "" {
@@ -101,7 +101,9 @@ func serve() {
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	<-sig
+	if <-sig == syscall.SIGINT {
+		os.Exit(130)
+	}
 	os.Exit(0)
 }
 

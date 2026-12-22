@@ -65,7 +65,7 @@ func TestWatchIgnoresOwnStops(t *testing.T) {
 
 	startedMachine(t, fd, b, st, "stopped", `, "restart": {"policy": "always"}`)
 	ask(t, st, "stopped", flaps.EventStop, flaps.StateStopping)
-	b.Stop("demo", "stopped")
+	b.Stop("demo", "stopped", flaps.StopOptions{})
 	waitState(t, st, "stopped", flaps.StateStopped)
 
 	// Let the watcher see the events, then drain the queues.

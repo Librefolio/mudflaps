@@ -372,9 +372,14 @@ type AcquireLeaseRequest struct {
 	Description string `json:"description,omitempty"`
 }
 
-// WaitResponse is returned by a successful GET .../wait.
+// WaitResponse is returned by a successful GET .../wait: the state the wait
+// ended in, and the machine's newest event and version then. A machine that is
+// gone has neither.
 type WaitResponse struct {
-	OK bool `json:"ok"`
+	OK      bool         `json:"ok"`
+	State   MachineState `json:"state,omitempty"`
+	EventID string       `json:"event_id,omitempty"`
+	Version string       `json:"version,omitempty"`
 }
 
 // MachineStartResponse is returned by POST .../start, matching fly-go.
@@ -702,18 +707,25 @@ type RegionData struct {
 	Nearest string   `json:"Nearest,omitempty"`
 }
 
-// StopMachineInput is the optional body of POST .../stop. mudflaps accepts the
-// signal/timeout to honor the request shape; it does not model real signals.
-// Timeout is a duration string ("0s", "10s") to match fly-go, whose Timeout is
-// a Duration that marshals as a string and is sent on every Stop call.
+// StopMachineInput is the optional body of POST .../stop. Timeout is a duration
+// string ("0s", "10s") to match fly-go, whose Timeout is a Duration that
+// marshals as a string and is sent on every Stop call, zero when it is not set.
 type StopMachineInput struct {
 	Signal  string `json:"signal,omitempty"`
 	Timeout string `json:"timeout,omitempty"`
 }
 
+// StopOptions is how a stop or a restart ends a machine's process: with Signal,
+// killing it if it is still there after Timeout. An empty member leaves it to
+// config.stop_config.
+type StopOptions struct {
+	Signal  string
+	Timeout time.Duration
+}
+
 // SignalRequest is the body of POST .../signal. The signal names mirror the
-// Machines API enum (SIGTERM, SIGKILL, …). mudflaps validates the name but does
-// not model real signal delivery — like stop, it honors the request shape.
+// Machines API enum (SIGTERM, SIGKILL, …). mudflaps validates the name; a
+// backend that runs the machine delivers the signal.
 type SignalRequest struct {
 	Signal string `json:"signal"`
 }

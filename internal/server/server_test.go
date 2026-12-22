@@ -1304,7 +1304,7 @@ func TestUpdatePromotedAfterADelay(t *testing.T) {
 }
 
 // TestUpdateDuringItsPromoteDelay: a second update while the first waits for
-// its promotion replaces it (current_version may name either version), and a
+// its promotion replaces it (see also TestSecondUpdateNamesTheFirst), and a
 // stopped machine still rests in stopped after the promotion.
 func TestUpdateDuringItsPromoteDelay(t *testing.T) {
 	h := newHarnessWith(t, Options{UpdatePromoteDelay: 3 * time.Second})

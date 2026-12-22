@@ -221,13 +221,26 @@ func (b *Backend) Start(app, machineID string) {
 	})
 }
 
-// Stop stops the container with the signal and timeout of config.stop_config
-// (the container's own, set at creation) and settles in stopped.
-func (b *Backend) Stop(app, machineID string) {
+// stopContainer stops a machine's container, if there is one, as how says; what
+// how leaves out is the container's own, set at its creation from
+// config.stop_config.
+func (b *Backend) stopContainer(ctx context.Context, name string, how flaps.StopOptions) error {
+	var timeout *int
+	if how.Timeout > 0 {
+		secs := wholeSeconds(how.Timeout)
+		timeout = &secs
+	}
+	if err := b.client.StopContainer(ctx, name, how.Signal, timeout); err != nil && !IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// Stop stops the container and settles in stopped.
+func (b *Backend) Stop(app, machineID string, how flaps.StopOptions) {
 	b.enqueue(app, machineID, "stop", func(ctx context.Context) error {
 		count := b.reboots.forget(machineKey(app, machineID))
-		err := b.client.StopContainer(ctx, b.containerName(app, machineID), "", nil)
-		if err != nil && !IsNotFound(err) {
+		if err := b.stopContainer(ctx, b.containerName(app, machineID), how); err != nil {
 			b.settleFromContainer(ctx, app, machineID, flaps.EventStop)
 			return err
 		}
@@ -242,14 +255,14 @@ func (b *Backend) Stop(app, machineID string) {
 
 // Restart replaces the container with a new one, as Fly boots a restarted
 // machine afresh.
-func (b *Backend) Restart(app, machineID string) {
+func (b *Backend) Restart(app, machineID string, how flaps.StopOptions) {
 	b.enqueue(app, machineID, "restart", func(ctx context.Context) error {
 		count := b.reboots.forget(machineKey(app, machineID))
 		// As on Fly, a restart boots the machine afresh: the container is
-		// stopped as config.stop_config says and replaced, so the root
-		// filesystem is the image's again; the volumes keep their data.
+		// stopped and replaced, so the root filesystem is the image's again;
+		// the volumes keep their data.
 		name := b.containerName(app, machineID)
-		if err := b.client.StopContainer(ctx, name, "", nil); err != nil && !IsNotFound(err) {
+		if err := b.stopContainer(ctx, name, how); err != nil {
 			b.settleFromContainer(ctx, app, machineID, flaps.EventRestart)
 			return err
 		}

@@ -193,7 +193,7 @@ func TestStopAndDestroy(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateMachine: %v", err)
 	}
-	a.Stop("demo", "m1")
+	a.Stop("demo", "m1", flaps.StopOptions{})
 	clk.Advance(time.Second)
 	if got := stateOf(t, s); got != flaps.StateStopped {
 		t.Fatalf("state = %q, want stopped", got)

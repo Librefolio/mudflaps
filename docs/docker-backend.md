@@ -79,7 +79,8 @@ A machine's container is built from its config:
 - `files` are copied into the container before it starts: `raw_value` and
   `secret_name` (both base64 content); `image_config` is not supported.
 - `stop_config.signal` and `stop_config.timeout` become the container's stop
-  signal and timeout, used by stop, restart and update.
+  signal and timeout, used by stop, restart and update for what the request
+  itself does not say (see [Lifecycle](#lifecycle)).
 - `restart.policy` (`no`, `always`, `on-failure` with `max_retries`) is applied
   by mudflaps when the machine's process ends on its own (see
   [Lifecycle](#lifecycle)); without one the machine is not started again. The
@@ -94,8 +95,8 @@ A machine's container is built from its config:
 | --- | --- |
 | create | Create the container and start it (`skip_launch`: nothing until the first start). |
 | start | Unpause a suspended one, keeping its root filesystem; otherwise remove the stopped container and create a new one on the same volumes, as Fly gives a machine started again a fresh root filesystem. |
-| stop | Stop it with its stop signal and timeout. |
-| restart | Stop the container as `stop_config` says and create a new one on the same volumes, as Fly boots a restarted machine with a fresh root filesystem. |
+| stop | Stop it with the `signal` and `timeout` of the request's body, or else its own. |
+| restart | Stop the container with the `signal` and `timeout` of the request's query, or else with `SIGINT`, as Fly does whatever `stop_config` says, and its own timeout; then create a new one on the same volumes, as Fly boots a restarted machine with a fresh root filesystem. |
 | suspend | `docker pause`; start resumes it, root filesystem and all. |
 | update | Stop and remove the container, create a new one from the new config on the same volumes, start it (`skip_launch`, or a machine that was not running: no new container until the next start). |
 | destroy | Remove the container forcibly, then reap the machine. |
@@ -121,10 +122,15 @@ decides:
 - it does not: the machine settles in `stopped` (exit code 0) or `failed` (any
   other code, or an OOM kill).
 
+The machine's process is PID 1 of its container, so a signal it does not handle
+does not end it: it is killed, with exit code 137, when the timeout is over. On
+Fly a process with no handler for the `SIGINT` of a restart ended at once, with
+130 (measured 2026-12-21).
+
 A stop or a restart asked of a running machine records an `exit` too, with the
 container's exit code and `requested_stop` set, and the restart policy leaves it
-alone. An exit while mudflaps had
-no event stream (the daemon was restarted) is found when the stream opens again.
+alone. An exit while mudflaps had no event stream (the daemon was restarted) is
+found when the stream opens again.
 
 A volume's size is a record only (Docker volumes have none), so `extend` changes
 the record; deleting a volume removes the Docker volume. Deleting an app

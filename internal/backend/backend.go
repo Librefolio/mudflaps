@@ -92,11 +92,12 @@ type Backend interface {
 	// Start boots a stopped or suspended machine (stored in `starting`) to
 	// `started` or `failed`.
 	Start(app, machineID string)
-	// Stop halts a machine (stored in `stopping`) and settles it in `stopped`.
-	Stop(app, machineID string)
+	// Stop halts a machine (stored in `stopping`), as how says, and settles it
+	// in `stopped`.
+	Stop(app, machineID string, how flaps.StopOptions)
 	// Restart reboots a machine (stored in `restarting`) to `started` or
-	// `failed`.
-	Restart(app, machineID string)
+	// `failed`, stopping it as how says.
+	Restart(app, machineID string, how flaps.StopOptions)
 	// Suspend suspends a machine (stored in `suspending`) and settles it in
 	// `suspended`.
 	Suspend(app, machineID string)
