@@ -62,6 +62,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `start`, `stop`, `restart`, `suspend`, `update`; `exit` for a process that
   ended on its own), newest first and at most 20, with the resulting state as
   `status`.
+- `GET /v1/apps/{app}/machines/{id}/events` lists a machine's events, newest
+  first: 20 by default, up to 50 with `limit`. As on Fly, only those of the
+  machine's current version, so an update starts the list anew.
 - `min_secrets_version` and `skip_secrets` on machine create and update; a
   `min_secrets_version` newer than the app's secrets version answers `412`.
 - The `docker` backend (`-backend docker` / `MUDFLAPS_BACKEND=docker`): machines

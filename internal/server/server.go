@@ -52,6 +52,7 @@ var implementedPaths = []string{
 	"POST /v1/apps/{app}/machines/{id}/uncordon",
 	"GET /v1/apps/{app}/machines/{id}/wait",
 	"GET /v1/apps/{app}/machines/{id}/versions",
+	"GET /v1/apps/{app}/machines/{id}/events",
 	"GET /v1/apps/{app}/machines/{id}/metadata",
 	"POST /v1/apps/{app}/machines/{id}/metadata/{key}",
 	"DELETE /v1/apps/{app}/machines/{id}/metadata/{key}",
@@ -384,6 +385,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /v1/apps/{app}/machines/{id}/ps", s.psMachine)
 	mux.HandleFunc("GET /v1/apps/{app}/machines/{id}/wait", s.waitMachine)
 	mux.HandleFunc("GET /v1/apps/{app}/machines/{id}/versions", s.machineVersions)
+	mux.HandleFunc("GET /v1/apps/{app}/machines/{id}/events", s.machineEvents)
 
 	mux.HandleFunc("GET /v1/apps/{app}/machines/{id}/metadata", s.getMetadata)
 	mux.HandleFunc("POST /v1/apps/{app}/machines/{id}/metadata/{key}", s.setMetadata)
@@ -676,6 +678,26 @@ func (s *Server) machineVersions(w http.ResponseWriter, r *http.Request) {
 		versions = []flaps.MachineVersion{}
 	}
 	writeJSON(w, http.StatusOK, versions)
+}
+
+// defaultEventsLimit is how many events machineEvents lists without a limit.
+const defaultEventsLimit = 20
+
+// machineEvents lists a machine's events, newest first: as on Fly, only those
+// of its current version, so an update starts the list anew. ?limit= asks for
+// up to flaps.MaxMachineEvents of them.
+func (s *Server) machineEvents(w http.ResponseWriter, r *http.Request) {
+	p, err := parsePage(r, defaultEventsLimit, flaps.MaxMachineEvents, true, false)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, "invalid limit: it must be a positive number")
+		return
+	}
+	m, err := s.store.GetMachine(r.PathValue("app"), r.PathValue("id"))
+	if s.handleLookupError(w, err) {
+		return
+	}
+	events := m.VersionEvents()
+	writeJSON(w, http.StatusOK, events[:min(len(events), p.limit)])
 }
 
 // errVersionMismatch rejects an update whose current_version is no longer the

@@ -32,6 +32,7 @@ rather than a misleading success.
 | GET | `/v1/apps/{app}/machines/{id}/ps` | List processes (deterministic fake). |
 | GET | `/v1/apps/{app}/machines/{id}/wait` | Block until a target state (or any resting one, `settled`) or `408`. |
 | GET | `/v1/apps/{app}/machines/{id}/versions` | The machine's instance-ID history. |
+| GET | `/v1/apps/{app}/machines/{id}/events` | The events of the machine's current version, newest first (20 by default, at most 50 with `limit`). |
 | GET | `/v1/apps/{app}/machines/{id}/metadata` | Read machine metadata. |
 | POST | `/v1/apps/{app}/machines/{id}/metadata/{key}` | Set a metadata key. |
 | DELETE | `/v1/apps/{app}/machines/{id}/metadata/{key}` | Delete a metadata key. |
