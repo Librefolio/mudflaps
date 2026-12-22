@@ -286,8 +286,12 @@ A machine carries its newest 5 `events`, newest first, and only those of its
 current version, as on Fly (measured 2026-12-22): an update starts them anew.
 
 `GET …/machines/{id}/events` lists more of them: 20 unless `?limit=` asks for up
-to 50, the most a machine keeps (a higher limit counts as 50, anything but a
-positive number answers `400`: what Fly does with either has not been measured).
+to 50, the most a machine keeps. As on Fly (measured 2026-12-22), a limit of 100
+answers `400` with `invalid_argument: invalid ListMachineEventsRequest.Limit:
+value must be inside range (0, 50]`, and a limit of 0 counts as none. Fly was
+asked with nine events, so its own default could not be seen there: 20 is the
+spec's. A negative limit gets the same `400` here, by the range the message
+names.
 
 The events are the ones Fly records, captured on 2026-12-18, 2026-12-21 and
 2026-12-22, with its types, statuses, sources and order. The API's requests have
