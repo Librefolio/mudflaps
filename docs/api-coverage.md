@@ -22,14 +22,14 @@ rather than a misleading success.
 | POST | `/v1/apps/{app}/machines/{id}` | Update a machine; churns `instance_id` and boots the new version only if the machine was running (otherwise, or with `skip_launch`, it rests at `stopped`). |
 | DELETE | `/v1/apps/{app}/machines/{id}` | Destroy a machine (reaped once settled); `412` unless stopped, suspended or failed, or `?force=true`. |
 | POST | `/v1/apps/{app}/machines/{id}/start` | Start a stopped or suspended machine. |
-| POST | `/v1/apps/{app}/machines/{id}/stop` | Stop a machine (accepts a `StopMachineInput` body). |
-| POST | `/v1/apps/{app}/machines/{id}/restart` | Restart a machine (accepts `?force_stop=`). |
+| POST | `/v1/apps/{app}/machines/{id}/stop` | Stop a machine; the optional body names a `signal` and a `timeout`. |
+| POST | `/v1/apps/{app}/machines/{id}/restart` | Restart a machine, stopping it with `?signal=` (`SIGINT` by default) and `?timeout=`; `?force_stop=` is accepted and ignored. |
 | POST | `/v1/apps/{app}/machines/{id}/suspend` | Suspend a machine (resume via start). |
 | POST | `/v1/apps/{app}/machines/{id}/cordon` | Cordon a machine. |
 | POST | `/v1/apps/{app}/machines/{id}/uncordon` | Uncordon a machine. |
 | POST | `/v1/apps/{app}/machines/{id}/signal` | Send a signal (validated; not delivered). |
 | POST | `/v1/apps/{app}/machines/{id}/exec` | Exec — deterministic fake result (exit 0). |
-| GET | `/v1/apps/{app}/machines/{id}/ps` | List processes (deterministic fake). |
+| GET | `/v1/apps/{app}/machines/{id}/ps` | List processes (deterministic fake); `412` while the machine is `replacing`. |
 | GET | `/v1/apps/{app}/machines/{id}/wait` | Block until a target state (or any resting one, `settled`) or `408`. |
 | GET | `/v1/apps/{app}/machines/{id}/versions` | The machine's instance-ID history. |
 | GET | `/v1/apps/{app}/machines/{id}/events` | The events of the machine's current version, newest first (20 by default, at most 50 with `limit`). |

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,6 +121,7 @@ func named(t *testing.T, name string) *httptest.Server {
 			w.Header().Set("Echo-"+h, r.Header.Get(h))
 		}
 		w.Header().Set("Echo-Host", r.Host)
+		w.Header().Set("Fly-Request-Id", "the app's")
 		_, _ = fmt.Fprint(w, name)
 	}))
 	t.Cleanup(srv.Close)
@@ -191,7 +193,13 @@ func TestSetsFlyHeaders(t *testing.T) {
 			t.Fatalf("%s = %q, want %q", name, got, want)
 		}
 	}
+	if ids := h.Values("Fly-Request-Id"); len(ids) != 1 || !requestID.MatchString(ids[0]) {
+		t.Fatalf("Fly-Request-Id = %q, want one of the proxy's own", ids)
+	}
 }
+
+// requestID is the shape of the ids Fly's proxy gives requests.
+var requestID = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}-[a-z]+$`)
 
 // TestPicksStartedMachines: requests go round-robin to started machines;
 // stopped and cordoned ones, and machines without an HTTP service, get none.
@@ -226,7 +234,8 @@ func TestPicksStartedMachines(t *testing.T) {
 	r.machine("down", "x", flaps.StateStarted, nil) // nothing listens
 	// As on Fly: a 502 with no body, and the proxy's headers.
 	if resp, body := r.get("down.localhost", "/"); resp.StatusCode != http.StatusBadGateway || body != "" ||
-		!strings.HasPrefix(resp.Header.Get("Server"), "Fly/") || resp.Header.Get("Via") != "1.1 fly.io" {
+		!strings.HasPrefix(resp.Header.Get("Server"), "Fly/") || resp.Header.Get("Via") != "1.1 fly.io" ||
+		!requestID.MatchString(resp.Header.Get("Fly-Request-Id")) {
 		t.Fatalf("refused connection = %d %q %v, want an empty 502 from Fly's proxy", resp.StatusCode, body, resp.Header)
 	}
 }

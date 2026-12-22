@@ -84,7 +84,7 @@ func (a *Advancer) Start(app, machineID string) {
 }
 
 // Stop moves a machine stopping -> stopped, with the exit of its process.
-func (a *Advancer) Stop(app, machineID string) {
+func (a *Advancer) Stop(app, machineID string, _ flaps.StopOptions) {
 	a.clk.AfterFunc(a.delays.Stop, func() {
 		a.update(app, machineID, func(m *flaps.Machine) {
 			m.SetState(flaps.StateStopped)
@@ -95,7 +95,7 @@ func (a *Advancer) Stop(app, machineID string) {
 
 // Restart moves a machine restarting -> started (or -> failed for an unpullable
 // image), with the exit of its process and its next boot.
-func (a *Advancer) Restart(app, machineID string) {
+func (a *Advancer) Restart(app, machineID string, _ flaps.StopOptions) {
 	a.clk.AfterFunc(a.delays.Restart, func() {
 		a.update(app, machineID, func(m *flaps.Machine) {
 			m.AddRequestedExit(a.exit())

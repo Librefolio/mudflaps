@@ -61,14 +61,22 @@ func (b *recordingBackend) Start(app, id string) {
 	b.Backend.Start(app, id)
 }
 
-func (b *recordingBackend) Stop(app, id string) {
-	_ = b.record("Stop %s/%s", app, id)
-	b.Backend.Stop(app, id)
+func (b *recordingBackend) Stop(app, id string, how flaps.StopOptions) {
+	_ = b.record("Stop %s/%s%s", app, id, told(how))
+	b.Backend.Stop(app, id, how)
 }
 
-func (b *recordingBackend) Restart(app, id string) {
-	_ = b.record("Restart %s/%s", app, id)
-	b.Backend.Restart(app, id)
+func (b *recordingBackend) Restart(app, id string, how flaps.StopOptions) {
+	_ = b.record("Restart %s/%s%s", app, id, told(how))
+	b.Backend.Restart(app, id, how)
+}
+
+// told is what a stop or a restart is told, if anything.
+func told(how flaps.StopOptions) string {
+	if how == (flaps.StopOptions{}) {
+		return ""
+	}
+	return fmt.Sprintf(" %s/%s", how.Signal, how.Timeout)
 }
 
 func (b *recordingBackend) Suspend(app, id string) {
@@ -258,7 +266,7 @@ func TestServerDrivesBackend(t *testing.T) {
 		"Create " + key,
 		"Stop " + key,
 		"Start " + key,
-		"Restart " + key,
+		"Restart " + key + " SIGINT/0s",
 		"Suspend " + key,
 		"Start " + key,
 		"Update " + key + " launch=true",

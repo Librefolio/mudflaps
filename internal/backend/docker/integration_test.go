@@ -278,7 +278,7 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	}
 	execOK(t, b, "m1", "/machine", "write", "/scratch/marker", "rootfs")
 	setState(t, st, "m1", flaps.StateStopping)
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	waitState(t, st, "m1", flaps.StateStopped)
 	setState(t, st, "m1", flaps.StateStarting)
 	b.Start("demo", "m1")
@@ -309,10 +309,13 @@ func TestIntegrationMachineLifecycle(t *testing.T) {
 	}
 
 	// A restart gives a fresh root filesystem too, as on Fly; the volume keeps
-	// its data.
-	setState(t, st, "m1", flaps.StateStarting)
-	b.Restart("demo", "m1")
-	waitState(t, st, "m1", flaps.StateStarted)
+	// its data. The signal it is told wins over stop_config's.
+	ask(t, st, "m1", flaps.EventRestart, flaps.StateStarting)
+	b.Restart("demo", "m1", flaps.StopOptions{Signal: "SIGINT"})
+	m := waitState(t, st, "m1", flaps.StateStarted)
+	if exit := m.Events[2]; exit.Type != flaps.EventExit || exit.Request == nil || exit.Request.ExitEvent.ExitCode != 130 {
+		t.Fatalf("events after a restart with SIGINT = %+v, want an exit with code 130", m.Events)
+	}
 	if got := execOK(t, b, "m1", "/machine", "cat", "/scratch/marker"); got.ExitCode == 0 {
 		t.Fatalf("root filesystem file after restart = %q, want it gone", got.Stdout)
 	}

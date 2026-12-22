@@ -38,7 +38,8 @@ Requests carry Fly's headers: `Fly-Client-IP`, `X-Forwarded-For` (prior
 value, client, then the proxy's address), `X-Forwarded-Proto: http`,
 `X-Forwarded-Port`, `X-Forwarded-SSL: off`, `Fly-Forwarded-Port`, `Fly-Region`
 (the machine's region) and `Via: 1.1 fly.io`; the app sees the original
-`Host`. Responses get `Via: 1.1 fly.io`.
+`Host`. Responses get `Via: 1.1 fly.io` and a `fly-request-id`, a ULID followed
+by `-local`, in place of any the app sets.
 
 Bodies stream both ways: server-sent events arrive as they are written, large
 uploads are not buffered, and WebSocket (any `Upgrade`) works. A connection

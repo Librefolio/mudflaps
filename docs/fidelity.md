@@ -229,11 +229,14 @@ header.
 ## The wait endpoint
 
 `GET /v1/apps/{app}/machines/{id}/wait?state=&version=&timeout=` blocks until the
-machine reaches a target state, then returns `200 {"ok":true}`. `state` may be
-repeated — any of the requested states satisfies the wait — and defaults to
-`started`. `version` scopes the wait to a specific machine version
+machine reaches a target state, then returns `200` with `ok`, the `state` it
+found, the `version` of the machine and the `event_id` of its newest event, as
+on Fly (that Fly's is the newest event is inferred). `state` may be repeated, or
+list states separated by commas — any of the requested states satisfies the
+wait — and defaults to `started`. `version` scopes the wait to a specific machine version
 (`instance_id`); `instance_id` is also accepted. If the timeout elapses first it
-returns `408`. The timeout is given in seconds and clamped to the range
+returns `408` with Fly's message, `deadline_exceeded: machine failed to reach
+desired state, <state>, currently <state>`. The timeout is given in seconds and clamped to the range
 [1s, 60s], matching the real service. `state=settled` accepts any resting
 state but `created` (`started`, `stopped`, `suspended`, `failed`): on Fly a
 wait for `settled` on a `created` machine ends when it moves to `stopped`.
@@ -256,9 +259,10 @@ version, `created`, but for a few seconds the machine still reads with the old
 version and config, `replacing`. mudflaps does the same with
 `-update-promote-delay` (`MUDFLAPS_UPDATE_PROMOTE_DELAY`; about 3 s measured on
 Fly). Until the delay ends a `wait` for the new version waits, one for the old
-version ends with `409` when the new version takes over, `current_version` may
-name either version, and a second update replaces the pending one. The new
-config's mounts are checked when the update arrives. Unset or `0`, the version
+version ends with `409` when the new version takes over, and `exec` and `ps`
+answer `412`, though the old version still runs. A second update replaces the
+pending one; its `current_version`, if any, must be the pending version: as on
+Fly, one that names the version still read gets `409`. The new config's mounts are checked when the update arrives. Unset or `0`, the version
 churns within the request as described above.
 
 Every machine read carries `version`, the same value as `instance_id` (which
@@ -339,6 +343,10 @@ An `idempotency_key` makes a retry safe: a second create with the same key and
 the same name, or with no name at all, answers `201` with the app the first
 request created. The same key with a different name is rejected (`422`).
 Once that app is deleted the key no longer answers for it.
+
+A deleted app is gone at once, as on Fly, where however a read of an app just
+deleted takes about 5 s to answer `404` (15 deletions of 15, measured
+2026-12-21); mudflaps answers without delay.
 
 An app reads back with the spec's App shape: an opaque `id`, an
 `internal_numeric_id`, `organization` as an object (`slug`, `name`,
@@ -573,7 +581,9 @@ mudflaps' choice; its bodies start with Fly's proxy error codes (`PR04`,
 `PM03`, …). A started machine that does not listen gets, as on Fly, a `502`
 with no body; Fly answers it only after some 36 s of trying, mudflaps after
 `-proxy-refused-retry` (`MUDFLAPS_PROXY_REFUSED_RETRY`, default `0`).
-Fly's `fly-request-id` header is not sent.
+Every answer carries a `fly-request-id` of the shape of Fly's, a ULID and a
+region; the region is always `local`, where Fly names the edge that took the
+request.
 
 ## Errors
 

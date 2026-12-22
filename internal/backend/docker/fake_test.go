@@ -36,6 +36,7 @@ type fakeDaemon struct {
 	execs         map[string]*fakeExec
 	subscribers   []chan Event
 	calls         []string
+	stops         []string // "signal/timeout" of every stop
 	seq           int
 	// pingStatus, when set, is what /_ping answers; inspectStatus, by
 	// container or volume name, what an inspect of it answers.
@@ -661,6 +662,7 @@ func (fd *fakeDaemon) serveContainer(w http.ResponseWriter, r *http.Request, c *
 		w.WriteHeader(204)
 	case op == "stop" || op == "restart":
 		c.Stops = append(c.Stops, q.Get("signal")+"/"+q.Get("t"))
+		fd.stops = append(fd.stops, q.Get("signal")+"/"+q.Get("t"))
 		if c.State.Running {
 			c.State = ContainerState{Status: "exited", ExitCode: 143, FinishedAt: fakeExit}
 			fd.emit(c, "die", map[string]string{"exitCode": "143"})

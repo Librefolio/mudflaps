@@ -24,6 +24,7 @@ import (
 	"github.com/intentius/mudflaps/internal/backend"
 	"github.com/intentius/mudflaps/internal/clock"
 	"github.com/intentius/mudflaps/internal/flaps"
+	"github.com/intentius/mudflaps/internal/id"
 	"github.com/intentius/mudflaps/internal/store"
 )
 
@@ -248,8 +249,14 @@ func (p *Proxy) route(r *http.Request) (target, error) {
 
 // ---- forwarding ----
 
+// requestIDHeader names a request in every answer of Fly's proxy: a ULID and
+// the region of the edge that took the request, here "local", mudflaps' default
+// region.
+const requestIDHeader = "Fly-Request-Id"
+
 // ServeHTTP routes and forwards one request.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(requestIDHeader, id.Event(p.clk.Now().UnixMilli(), "")+"-local")
 	t, err := p.route(r)
 	if err != nil {
 		p.fail(w, err)
@@ -285,6 +292,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, t target, host s
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Add("Via", "1.1 fly.io")
+			resp.Header.Del(requestIDHeader) // the proxy's own stands (see ServeHTTP)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

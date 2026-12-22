@@ -262,6 +262,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   spec documents. Fly answers with the backup record of the snapshot it
   starts, and mudflaps now does too: `{"Msg": {"backup": {...}}}`, the
   snapshot's ID in `graph_id`, `state: "prepare"`. fly-go ignores the body.
+- A stop honors the `signal` and `timeout` of its body, and a restart those of
+  its query, which were read and ignored: the docker backend stops the container
+  with them, and with `stop_config`'s for what they leave out. A restart that
+  names no signal uses `SIGINT`, whatever `stop_config` says, as measured on
+  Fly. A signal outside the spec's list, or a timeout that is neither a duration
+  nor a number of seconds, answers `400`.
+- A successful `wait` answers with `state`, `event_id` and `version` besides
+  `ok`, and one that times out with `deadline_exceeded: machine failed to reach
+  desired state, <state>, currently <state>`, as on Fly. `state` also takes
+  several states separated by commas, as in the spec.
+- While an update waits to be promoted (`-update-promote-delay`), a second one
+  whose `current_version` is the version still read answers `409`, as on Fly: it
+  must name the pending version, or none.
+- `ps` on a machine that is `replacing` answers `412`, as `exec` does.
+- The proxy's answers carry a `fly-request-id`, as Fly's do.
 
 ### Fixed
 

@@ -113,7 +113,7 @@ func TestRestartPolicyBootsAfresh(t *testing.T) {
 
 	// A stop that is asked for ends it, and its exit still has the count.
 	ask(t, st, "m1", flaps.EventStop, flaps.StateStopping)
-	b.Stop("demo", "m1")
+	b.Stop("demo", "m1", flaps.StopOptions{})
 	m = waitState(t, st, "m1", flaps.StateStopped)
 	if req := m.Events[0].Request; *req.RestartCount != 2 || !req.ExitEvent.RequestedStop || req.ExitEvent.Restarting || clk.Pending() != 0 {
 		t.Fatalf("exit of a stop = %+v %+v, want 2 restarts before and none after", req, req.ExitEvent)
@@ -165,7 +165,10 @@ func TestRestartPolicyYieldsToOperations(t *testing.T) {
 	}
 
 	for op, call := range map[string]func(){
-		"stop": func() { ask(t, st, "m1", flaps.EventStop, flaps.StateStopping); b.Stop("demo", "m1") },
+		"stop": func() {
+			ask(t, st, "m1", flaps.EventStop, flaps.StateStopping)
+			b.Stop("demo", "m1", flaps.StopOptions{})
+		},
 		"update without launch": func() {
 			setState(t, st, "m1", flaps.StateReplacing)
 			b.Update("demo", "m1", false)

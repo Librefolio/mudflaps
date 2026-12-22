@@ -173,8 +173,11 @@ func durationSeconds(s string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return int(math.Ceil(d.Seconds())), nil
+	return wholeSeconds(d), nil
 }
+
+// wholeSeconds is d in seconds, rounded up.
+func wholeSeconds(d time.Duration) int { return int(math.Ceil(d.Seconds())) }
 
 // planFiles resolves config.files: a raw_value is base64 content, a
 // secret_name names an app secret holding base64 content. image_config is not
