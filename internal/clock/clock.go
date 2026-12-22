@@ -50,6 +50,7 @@ type Fake struct {
 }
 
 type fakeTimer struct {
+	clock    *Fake
 	deadline time.Time
 	fn       func()
 	fired    bool
@@ -57,6 +58,8 @@ type fakeTimer struct {
 }
 
 func (t *fakeTimer) Stop() bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
 	if t.fired || t.stopped {
 		return false
 	}
@@ -84,7 +87,7 @@ func (f *Fake) Now() time.Time {
 func (f *Fake) AfterFunc(d time.Duration, fn func()) Timer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	t := &fakeTimer{deadline: f.now.Add(d), fn: fn}
+	t := &fakeTimer{clock: f, deadline: f.now.Add(d), fn: fn}
 	f.timers = append(f.timers, t)
 	return t
 }

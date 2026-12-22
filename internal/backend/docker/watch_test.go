@@ -49,20 +49,20 @@ func TestWatchSettlesExits(t *testing.T) {
 		if m.Events[0].Type != flaps.EventExit || m.Events[0].Status != string(c.want) {
 			t.Fatalf("%s events = %+v, want exit/%s first", c.id, m.Events, c.want)
 		}
+		want := flaps.ExitEvent{GuestSignal: -1, ExitCode: c.exitCode, Signal: -1, OOMKilled: c.oom, ExitedAt: "2025-03-04T05:06:07.089Z"}
+		if req := m.Events[0].Request; req == nil || req.RestartCount != 0 || req.ExitEvent == nil || *req.ExitEvent != want {
+			t.Fatalf("%s exit = %+v, want %+v", c.id, req, want)
+		}
 	}
 }
 
-// A container Docker restarts (its restart policy applies) keeps its machine
-// started, and a stop mudflaps asked for is not mistaken for an exit.
-func TestWatchIgnoresRestartsAndOwnStops(t *testing.T) {
+// A stop mudflaps asked for is not mistaken for an exit.
+func TestWatchIgnoresOwnStops(t *testing.T) {
 	fd := newFakeDaemon(t)
 	fd.images["app:1"] = true
 	b, st := openBackend(t, fd)
 
-	startedMachine(t, fd, b, st, "resilient", `, "restart": {"policy": "on-failure", "max_retries": 5}`)
-	fd.crash("mf-demo-resilient", 1, false)
-
-	startedMachine(t, fd, b, st, "stopped", "")
+	startedMachine(t, fd, b, st, "stopped", `, "restart": {"policy": "always"}`)
 	setState(t, st, "stopped", flaps.StateStopping)
 	b.Stop("demo", "stopped")
 	waitState(t, st, "stopped", flaps.StateStopped)
@@ -72,10 +72,29 @@ func TestWatchIgnoresRestartsAndOwnStops(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := st.GetMachine("demo", "resilient"); m.State != flaps.StateStarted || m.Events[0].Type == flaps.EventExit {
-		t.Fatalf("restarted machine = %s %+v, want started without an exit event", m.State, m.Events)
-	}
 	if m, _ := st.GetMachine("demo", "stopped"); m.State != flaps.StateStopped || m.Events[0].Type != flaps.EventStop {
 		t.Fatalf("stopped machine = %s %+v, want stopped by a stop event", m.State, m.Events)
+	}
+}
+
+// TestReopenedStreamRechecks: an exit that happened while the event stream was
+// broken (a daemon that restarts takes its containers down) is found when the
+// stream opens again.
+func TestReopenedStreamRechecks(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.images["app:1"] = true
+	b, st := openBackend(t, fd)
+	startedMachine(t, fd, b, st, "m1", "")
+
+	fd.mu.Lock()
+	fd.find("mf-demo-m1").State = ContainerState{Status: "exited", ExitCode: 1}
+	fd.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	if m, _ := st.GetMachine("demo", "m1"); m.State != flaps.StateStarted {
+		t.Fatalf("state before the stream breaks = %s, want started: nothing told of the exit", m.State)
+	}
+	fd.ts.CloseClientConnections()
+	if m := waitState(t, st, "m1", flaps.StateFailed); m.Events[0].Type != flaps.EventExit {
+		t.Fatalf("events = %+v, want an exit first", m.Events)
 	}
 }

@@ -333,19 +333,17 @@ func TestEvents(t *testing.T) {
 
 	got := make(chan Event, 16)
 	done := make(chan error, 1)
+	opened := make(chan struct{})
 	go func() {
-		done <- cl.Events(ctx, []string{"container"}, []string{"mudflaps.namespace=t"}, func(ev Event) { got <- ev })
+		done <- cl.Events(ctx, []string{"container"}, []string{"mudflaps.namespace=t"}, func() { close(opened) }, func(ev Event) { got <- ev })
 	}()
 	// Wait until the stream is subscribed, then make a labeled container die.
 	deadline := time.After(2 * time.Second)
-	for !slices.Contains(fd.callLog(), "GET /events") {
-		select {
-		case <-deadline:
-			t.Fatal("events never subscribed")
-		case <-time.After(5 * time.Millisecond):
-		}
+	select {
+	case <-opened:
+	case <-deadline:
+		t.Fatal("events never subscribed")
 	}
-	time.Sleep(20 * time.Millisecond)
 	labeled, _ := cl.CreateContainer(t.Context(), "labeled", "", ContainerSpec{Image: "app:1", Labels: map[string]string{"mudflaps.namespace": "t"}})
 	_, _ = cl.CreateContainer(t.Context(), "other", "", ContainerSpec{Image: "app:1"})
 	_ = cl.StartContainer(t.Context(), labeled)

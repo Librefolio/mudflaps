@@ -96,8 +96,10 @@ func (b *Backend) plan(app string, m flaps.Machine, secrets map[string]string) (
 		Labels: b.labels(LabelApp, app, LabelMachine, m.ID, LabelInstance, m.InstanceID,
 			LabelRegion, m.Region),
 		HostConfig: HostConfig{
-			NetworkMode:   b.networkName(app),
-			RestartPolicy: restartPolicy(cfg.Restart),
+			NetworkMode: b.networkName(app),
+			// config.restart is applied by the backend (see reboot.go): Docker
+			// would start the same container again.
+			RestartPolicy: RestartPolicy{Name: "no"},
 		},
 		NetworkingConfig: &NetworkingConfig{EndpointsConfig: map[string]EndpointSettings{
 			b.networkName(app): {Aliases: networkAliases(app, m)},
@@ -151,22 +153,6 @@ func (b *Backend) plan(app string, m flaps.Machine, secrets map[string]string) (
 		return containerPlan{}, err
 	}
 	return containerPlan{name: b.containerName(app, m.ID), spec: spec, files: files}, nil
-}
-
-// restartPolicy maps Fly's restart policy onto Docker's. Without one the
-// container is not restarted.
-func restartPolicy(r *flaps.Restart) RestartPolicy {
-	if r == nil {
-		return RestartPolicy{Name: "no"}
-	}
-	switch r.Policy {
-	case "always":
-		return RestartPolicy{Name: "always"}
-	case "on-failure":
-		return RestartPolicy{Name: "on-failure", MaximumRetryCount: r.MaxRetries}
-	default:
-		return RestartPolicy{Name: "no"}
-	}
 }
 
 // networkAliases are the names other containers on the app's network can

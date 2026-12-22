@@ -80,8 +80,10 @@ A machine's container is built from its config:
   `secret_name` (both base64 content); `image_config` is not supported.
 - `stop_config.signal` and `stop_config.timeout` become the container's stop
   signal and timeout, used by stop, restart and update.
-- `restart.policy` (`no`, `always`, `on-failure` with `max_retries`) becomes
-  Docker's restart policy; without one the container is not restarted.
+- `restart.policy` (`no`, `always`, `on-failure` with `max_retries`) is applied
+  by mudflaps when the machine's process ends on its own (see
+  [Lifecycle](#lifecycle)); without one the machine is not started again. The
+  container's own policy is always `no`.
 - Labels name the app, machine, instance and region; network aliases resolve
   the machine as `<id>`, `<id>.vm.<app>.internal`, `<region>.<app>.internal`
   and `<app>.internal` from the app's other containers.
@@ -106,9 +108,21 @@ the API answers at once and the machine settles when the container does.
 
 mudflaps follows the daemon's events for its namespace. When a container stops
 on its own — its process exited, or it was killed for running out of memory —
-and Docker does not restart it, the machine settles in `stopped` (exit code 0)
-or `failed` (any other code, or an OOM kill), with an `exit` event. Stops
-mudflaps asked for are not mistaken for exits.
+the machine gets an `exit` event with the exit's detail, and its restart policy
+decides:
+
+- it applies (`always`, or `on-failure` after a non-zero exit code or an OOM
+  kill, at most `max_retries` times; `0` or none is no limit): the machine
+  reads `stopped` for a pause, then boots on a new container, with a fresh root
+  filesystem and the secrets of its version, as Fly does. The pauses are those
+  of Docker's own policies: 100 ms, doubling up to a minute, and starting over
+  once the machine has run for 10 s. A start, stop, restart, update or destroy
+  asked for during the pause takes the machine over;
+- it does not: the machine settles in `stopped` (exit code 0) or `failed` (any
+  other code, or an OOM kill).
+
+Stops mudflaps asked for are not mistaken for exits. An exit while mudflaps had
+no event stream (the daemon was restarted) is found when the stream opens again.
 
 A volume's size is a record only (Docker volumes have none), so `extend` changes
 the record; deleting a volume removes the Docker volume. Deleting an app

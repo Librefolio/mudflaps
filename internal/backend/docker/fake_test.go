@@ -41,6 +41,8 @@ type fakeDaemon struct {
 	// container or volume name, what an inspect of it answers.
 	pingStatus    int
 	inspectStatus map[string]int
+	// removeStatus, when set, is what removing a container answers.
+	removeStatus int
 	// helpers is the spec of every helper container created.
 	helpers []ContainerSpec
 }
@@ -231,6 +233,11 @@ func (fd *fakeDaemon) lastExec() *fakeExec {
 // killed for running out of memory. Like Docker, a restart policy that applies
 // starts it again.
 func (fd *fakeDaemon) crash(ref string, exitCode int, oom bool) {
+	fd.crashAfter(ref, exitCode, oom, time.Second)
+}
+
+// crashAfter is crash for a process that ran for ran.
+func (fd *fakeDaemon) crashAfter(ref string, exitCode int, oom bool, ran time.Duration) {
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
 	c := fd.find(ref)
@@ -240,7 +247,7 @@ func (fd *fakeDaemon) crash(ref string, exitCode int, oom bool) {
 	if oom {
 		fd.emit(c, "oom", nil)
 	}
-	c.State = ContainerState{Status: "exited", ExitCode: exitCode, OOMKilled: oom}
+	c.State = ContainerState{Status: "exited", ExitCode: exitCode, OOMKilled: oom, StartedAt: fakeExit.Add(-ran), FinishedAt: fakeExit}
 	fd.emit(c, "die", map[string]string{"exitCode": fmt.Sprint(exitCode)})
 	p := c.Spec.HostConfig.RestartPolicy.Name
 	if p == "always" || p == "unless-stopped" || (p == "on-failure" && exitCode != 0) {
@@ -248,6 +255,9 @@ func (fd *fakeDaemon) crash(ref string, exitCode int, oom bool) {
 		fd.emit(c, "start", nil)
 	}
 }
+
+// fakeExit is when every crashed container's process ended.
+var fakeExit = time.Date(2025, time.March, 4, 5, 6, 7, 89e6, time.UTC)
 
 // startRemoval starts removing a container on someone else's behalf, as
 // docker rm -f does while the daemon kills it; finishRemoval completes it.
@@ -675,6 +685,8 @@ func (fd *fakeDaemon) serveContainer(w http.ResponseWriter, r *http.Request, c *
 		c.State.Paused, c.State.Status = false, "running"
 		fd.emit(c, "unpause", nil)
 		w.WriteHeader(204)
+	case r.Method == http.MethodDelete && op == "" && fd.removeStatus != 0:
+		fakeError(w, fd.removeStatus, "fake daemon: removal failed")
 	case r.Method == http.MethodDelete && op == "" && c.Removing:
 		fakeError(w, 409, "removal of container "+c.ID+" is already in progress")
 	case r.Method == http.MethodDelete && op == "":

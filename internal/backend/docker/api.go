@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ---- networks ----
@@ -360,6 +361,9 @@ type ContainerState struct {
 	OOMKilled  bool   `json:"OOMKilled"`
 	ExitCode   int    `json:"ExitCode"`
 	Error      string `json:"Error"`
+	// StartedAt and FinishedAt are zero when it never did.
+	StartedAt  time.Time `json:"StartedAt"`
+	FinishedAt time.Time `json:"FinishedAt"`
 }
 
 // ContainerInspect is GET /containers/{id}/json, as far as mudflaps needs it.
@@ -530,9 +534,9 @@ type Event struct {
 }
 
 // Events streams the daemon's events of the given types for objects carrying
-// every label given, calling fn for each until ctx ends or the stream breaks.
-// It returns nil when ctx ends.
-func (c *Client) Events(ctx context.Context, types, labels []string, fn func(Event)) error {
+// every label given, calling opened once it listens and fn for each event until
+// ctx ends or the stream breaks. It returns nil when ctx ends.
+func (c *Client) Events(ctx context.Context, types, labels []string, opened func(), fn func(Event)) error {
 	resp, err := c.call(ctx, http.MethodGet, "/events", labelFilters(labels, map[string][]string{"type": types}), nil)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -541,6 +545,7 @@ func (c *Client) Events(ctx context.Context, types, labels []string, fn func(Eve
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	opened()
 	dec := json.NewDecoder(resp.Body)
 	for {
 		var ev Event
