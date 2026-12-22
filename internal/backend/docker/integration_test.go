@@ -398,7 +398,7 @@ func TestIntegrationRestartPolicy(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if got := history(m); got != "launch started, exit stopped, restart starting, start started" {
+	if got := history(m); got != "start started, exit stopped, restart starting, start started" {
 		t.Fatalf("events = %s", got)
 	}
 	if exit := m.Events[2].Request.ExitEvent; exit.ExitCode != 137 || !exit.Restarting || exit.RequestedStop || exit.ExitedAt < "2025" {

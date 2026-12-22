@@ -151,7 +151,7 @@ func TestMoveMachineState(t *testing.T) {
 		Versions: []flaps.MachineVersion{{InstanceID: "I1", State: flaps.StateStarted}}}); err != nil {
 		t.Fatal(err)
 	}
-	exit := flaps.MachineEvent{Type: flaps.EventExit, Request: &flaps.EventRequest{ExitEvent: &flaps.ExitEvent{ExitCode: 3}}}
+	exit := flaps.NewEvent(time.UnixMilli(1), flaps.EventExit, "", flaps.ExitRequest(flaps.ExitEvent{ExitCode: 3}, time.UnixMilli(1), 0))
 	if err := s.MoveMachineState("demo", "m1", flaps.StateStopped, flaps.StateFailed, exit); !errors.Is(err, ErrMachineMoved) {
 		t.Fatalf("move from a state the machine is not in = %v, want ErrMachineMoved", err)
 	}
@@ -166,8 +166,8 @@ func TestMoveMachineState(t *testing.T) {
 		t.Fatalf("moved machine = %s %+v %+v", m.State, m.Versions, m.Events)
 	}
 	m.Events[0].Request.ExitEvent.ExitCode = 9
-	m.Events[0].Request.RestartCount = 9
-	if again, _ := s.GetMachine("demo", "m1"); again.Events[0].Request.ExitEvent.ExitCode != 3 || again.Events[0].Request.RestartCount != 0 {
+	*m.Events[0].Request.RestartCount = 9
+	if again, _ := s.GetMachine("demo", "m1"); again.Events[0].Request.ExitEvent.ExitCode != 3 || *again.Events[0].Request.RestartCount != 0 {
 		t.Fatal("a returned machine shares its events' detail with the stored one")
 	}
 	if err := s.MoveMachineState("demo", "gone", flaps.StateStarted, flaps.StateStopped, exit); !errors.Is(err, ErrMachineNotFound) {

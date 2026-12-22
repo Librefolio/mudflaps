@@ -121,7 +121,9 @@ decides:
 - it does not: the machine settles in `stopped` (exit code 0) or `failed` (any
   other code, or an OOM kill).
 
-Stops mudflaps asked for are not mistaken for exits. An exit while mudflaps had
+A stop or a restart asked of a running machine records an `exit` too, with the
+container's exit code and `requested_stop` set, and the restart policy leaves it
+alone. An exit while mudflaps had
 no event stream (the daemon was restarted) is found when the stream opens again.
 
 A volume's size is a record only (Docker volumes have none), so `extend` changes

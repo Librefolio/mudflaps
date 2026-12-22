@@ -76,7 +76,7 @@ func TestRestartPolicyBootsAfresh(t *testing.T) {
 
 	m := crashed(t, fd, st, clk, "m1", 3)
 	want := flaps.ExitEvent{Restarting: true, GuestSignal: -1, ExitCode: 3, Signal: -1, ExitedAt: "2025-03-04T05:06:07.089Z"}
-	if req := m.Events[0].Request; m.Events[0].Type != flaps.EventExit || req == nil || *req.ExitEvent != want || req.RestartCount != 0 {
+	if req := m.Events[0].Request; m.Events[0].Type != flaps.EventExit || req == nil || *req.ExitEvent != want || *req.RestartCount != 0 {
 		t.Fatalf("first exit = %+v %+v, want %+v and no restart before", m.Events[0], req, want)
 	}
 	if !m.AwaitingRestart() {
@@ -88,7 +88,7 @@ func TestRestartPolicyBootsAfresh(t *testing.T) {
 	}
 	clk.Advance(time.Millisecond)
 	m = waitState(t, st, "m1", flaps.StateStarted)
-	if got := history(m); got != "launch started, exit stopped, restart starting, start started" {
+	if got := history(m); got != "start started, exit stopped, restart starting, start started" {
 		t.Fatalf("events = %s", got)
 	}
 	c := fd.container("mf-demo-m1")
@@ -101,7 +101,7 @@ func TestRestartPolicyBootsAfresh(t *testing.T) {
 
 	// A clean exit is started again too, after twice the pause.
 	m = crashed(t, fd, st, clk, "m1", 0)
-	if req := m.Events[0].Request; req.RestartCount != 1 || !req.ExitEvent.Restarting || req.ExitEvent.ExitCode != 0 {
+	if req := m.Events[0].Request; *req.RestartCount != 1 || !req.ExitEvent.Restarting || req.ExitEvent.ExitCode != 0 {
 		t.Fatalf("second exit = %+v %+v, want one restart before", req, req.ExitEvent)
 	}
 	clk.Advance(2*rebootDelayMin - time.Millisecond)
@@ -110,6 +110,14 @@ func TestRestartPolicyBootsAfresh(t *testing.T) {
 	}
 	clk.Advance(time.Millisecond)
 	waitState(t, st, "m1", flaps.StateStarted)
+
+	// A stop that is asked for ends it, and its exit still has the count.
+	ask(t, st, "m1", flaps.EventStop, flaps.StateStopping)
+	b.Stop("demo", "m1")
+	m = waitState(t, st, "m1", flaps.StateStopped)
+	if req := m.Events[0].Request; *req.RestartCount != 2 || !req.ExitEvent.RequestedStop || req.ExitEvent.Restarting || clk.Pending() != 0 {
+		t.Fatalf("exit of a stop = %+v %+v, want 2 restarts before and none after", req, req.ExitEvent)
+	}
 }
 
 // TestRestartPolicyOnFailure: on-failure starts a machine again after a crash,
@@ -126,7 +134,7 @@ func TestRestartPolicyOnFailure(t *testing.T) {
 	}
 	fd.crash("mf-demo-m1", 1, false)
 	m := waitState(t, st, "m1", flaps.StateFailed)
-	if req := m.Events[0].Request; req.RestartCount != 2 || req.ExitEvent.Restarting {
+	if req := m.Events[0].Request; *req.RestartCount != 2 || req.ExitEvent.Restarting {
 		t.Fatalf("last exit = %+v %+v, want 2 restarts before and none after", req, req.ExitEvent)
 	}
 
@@ -152,12 +160,12 @@ func TestRestartPolicyYieldsToOperations(t *testing.T) {
 	waitState(t, st, "m1", flaps.StateStarted)
 	started := fd.container("mf-demo-m1").ID
 	clk.Advance(time.Hour)
-	if m := crashed(t, fd, st, clk, "m1", 1); m.Events[0].Request.RestartCount != 0 || fd.container(started) == nil {
-		t.Fatalf("after a start in the pause: %s, count %d; want one boot and a new count", history(m), m.Events[0].Request.RestartCount)
+	if m := crashed(t, fd, st, clk, "m1", 1); *m.Events[0].Request.RestartCount != 0 || fd.container(started) == nil {
+		t.Fatalf("after a start in the pause: %s, count %d; want one boot and a new count", history(m), *m.Events[0].Request.RestartCount)
 	}
 
 	for op, call := range map[string]func(){
-		"stop": func() { setState(t, st, "m1", flaps.StateStopping); b.Stop("demo", "m1") },
+		"stop": func() { ask(t, st, "m1", flaps.EventStop, flaps.StateStopping); b.Stop("demo", "m1") },
 		"update without launch": func() {
 			setState(t, st, "m1", flaps.StateReplacing)
 			b.Update("demo", "m1", false)

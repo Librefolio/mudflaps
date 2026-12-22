@@ -143,6 +143,8 @@ type PendingUpdate struct {
 	InstanceID string
 	Request    CreateMachineRequest
 	From       MachineState
+	// Launch are the events the version starts with, oldest first.
+	Launch []MachineEvent
 }
 
 // HostStatus is the health of the host behind a machine or volume.
@@ -161,18 +163,28 @@ func (h HostStatus) Valid() bool {
 }
 
 // MarshalJSON encodes a machine as flaps does: version mirrors instance_id,
-// checks come from the config, only the newest MaxInlineEvents events are
-// carried, and while its host status is set and not "ok" the config is answered
-// as incomplete_config and config is left out.
+// checks come from the config, only the newest MaxInlineEvents events of its
+// version are carried, and while its host status is set and not "ok" the config
+// is answered as incomplete_config and config is left out.
 func (m Machine) MarshalJSON() ([]byte, error) {
 	type machine Machine
 	m.Version = m.InstanceID
 	m.Checks = checkStatuses(m.Config, m.State, m.UpdatedAt)
-	m.Events = m.Events[:min(len(m.Events), MaxInlineEvents)]
+	events := m.VersionEvents()
+	m.Events = events[:min(len(events), MaxInlineEvents)]
 	if m.HostStatus != "" && m.HostStatus != HostStatusOK && m.Config != nil {
 		m.IncompleteConfig, m.Config = m.Config, nil
 	}
 	return json.Marshal(machine(m))
+}
+
+// SetState writes a state onto the machine, keeping its current version's entry
+// in step.
+func (m *Machine) SetState(state MachineState) {
+	m.State = state
+	if n := len(m.Versions); n > 0 {
+		m.Versions[n-1].State = state
+	}
 }
 
 // MachineVersion is one entry in a machine's instance-ID history.

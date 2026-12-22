@@ -662,7 +662,7 @@ func (fd *fakeDaemon) serveContainer(w http.ResponseWriter, r *http.Request, c *
 	case op == "stop" || op == "restart":
 		c.Stops = append(c.Stops, q.Get("signal")+"/"+q.Get("t"))
 		if c.State.Running {
-			c.State = ContainerState{Status: "exited", ExitCode: 143}
+			c.State = ContainerState{Status: "exited", ExitCode: 143, FinishedAt: fakeExit}
 			fd.emit(c, "die", map[string]string{"exitCode": "143"})
 		}
 		if op == "restart" {

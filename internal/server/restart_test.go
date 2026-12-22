@@ -26,8 +26,8 @@ func TestRestartReadsStarting(t *testing.T) {
 		}
 		h.clk.Advance(time.Hour)
 		got := h.getMachine("demo", m.ID)
-		if got.State != flaps.StateStarted || got.Events[0].Type != flaps.EventRestart {
-			t.Fatalf("after the restart: state %q, last event %+v, want started and a restart", got.State, got.Events[0])
+		if h := history(got.Events); got.State != flaps.StateStarted || !strings.HasSuffix(h, "restart starting flyd, start started flyd") {
+			t.Fatalf("after the restart: state %q, events %s, want started after a restart", got.State, h)
 		}
 	}
 	restart()

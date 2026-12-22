@@ -241,8 +241,9 @@ func Open(opts Options) (*Server, error) {
 
 // StartMachine starts a stopped (or created, or failed) machine, or resumes a
 // suspended one, for the proxy's autostart: what POST .../start does, without
-// the lease check. A machine already started or on its way is left alone; one
-// being stopped or destroyed cannot be started.
+// the lease check, and without an event of the request: Fly's source of those
+// its proxy makes is not known. A machine already started or on its way is left
+// alone; one being stopped or destroyed cannot be started.
 func (s *Server) StartMachine(app, id string) error {
 	start := false
 	_, err := s.store.UpdateMachine(app, id, func(m *flaps.Machine) error {
@@ -269,8 +270,9 @@ func (s *Server) StartMachine(app, id string) error {
 }
 
 // StopMachine stops a started machine, or suspends it, for the proxy's
-// autostop: what POST .../stop or .../suspend does, without the lease check.
-// A machine that is not started is left alone.
+// autostop: what POST .../stop or .../suspend does, without the lease check and
+// the event of the request (see StartMachine). A machine that is not started is
+// left alone.
 func (s *Server) StopMachine(app, id string, suspend bool) error {
 	transient := flaps.StateStopping
 	if suspend {
@@ -617,6 +619,10 @@ func (s *Server) createMachine(w http.ResponseWriter, r *http.Request) {
 		MinSecretsVersion: req.MinSecretsVersion,
 		SkipSecrets:       req.SkipSecrets,
 	}
+	asked := s.clk.Now()
+	m.AddEvent(flaps.NewEvent(asked, flaps.EventLaunch, flaps.EventStatusPending, nil))
+	m.AddEvent(flaps.PromoteEvent(asked, flaps.EventStatusPending, ""))
+	m.AddEvent(flaps.RequestEvent(asked, flaps.EventLaunch, string(flaps.StateCreated), nil))
 	if m.Name == "" {
 		m.Name = "machine-" + m.ID
 	}
@@ -747,7 +753,8 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 	// created, while the machine keeps the old one, replacing, until
 	// promoteUpdate swaps them.
 	newInstance := id.Instance()
-	now := s.clk.Now().UTC().Format(time.RFC3339Nano)
+	asked := s.clk.Now()
+	now := asked.UTC().Format(time.RFC3339Nano)
 	promoteDelay, _ := s.delay(app, store.UpdatePromoteDelay)
 	launch, deferred := false, false
 	updated, err := s.store.UpdateMachine(app, mID, func(m *flaps.Machine) error {
@@ -769,15 +776,17 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 			state = flaps.StateCreated
 		}
 		launch = !req.SkipLaunch && !restsAfterUpdate[from]
+		m.AddEvent(flaps.UpdateRequestEvent(asked, newInstance))
+		launched := m.LaunchEvents(asked, newInstance)
 		if promoteDelay > 0 && state == flaps.StateReplacing {
-			m.Pending = &flaps.PendingUpdate{InstanceID: newInstance, Request: req, From: from}
+			m.Pending = &flaps.PendingUpdate{InstanceID: newInstance, Request: req, From: from, Launch: launched}
 			m.State = flaps.StateReplacing
 			m.UpdatedAt = now
 			deferred = true
 			return nil
 		}
 		m.Pending = nil
-		applyVersion(m, req, newInstance, state, now)
+		applyVersion(m, req, newInstance, state, asked, launched)
 		return nil
 	})
 	if errors.Is(err, errVersionMismatch) {
@@ -800,9 +809,11 @@ func (s *Server) updateMachine(w http.ResponseWriter, r *http.Request) {
 
 // applyVersion makes req the machine's version: its config, name and secrets
 // settings, the new instance_id and state, with the previous version marked
-// replaced. UpdatedAt is set in the same mutation, so the response reflects it
-// (not a later touch that the returned snapshot would miss).
-func applyVersion(m *flaps.Machine, req flaps.CreateMachineRequest, instance string, state flaps.MachineState, now string) {
+// replaced. It starts with the events in launched, and its promotion, now.
+// UpdatedAt is set in the same mutation, so the response reflects it (not a
+// later touch that the returned snapshot would miss).
+func applyVersion(m *flaps.Machine, req flaps.CreateMachineRequest, instance string, state flaps.MachineState, now time.Time, launched []flaps.MachineEvent) {
+	previous := m.InstanceID
 	if req.Config != nil {
 		m.Config = req.Config
 	}
@@ -819,14 +830,22 @@ func applyVersion(m *flaps.Machine, req flaps.CreateMachineRequest, instance str
 		InstanceID: instance,
 		State:      state,
 	})
-	m.UpdatedAt = now
+	for _, ev := range launched {
+		m.AddEvent(ev)
+	}
+	m.AddEvent(flaps.PromoteEvent(now, string(flaps.StateCreated), previous))
+	m.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
 }
 
 // pendingVersion is what Fly answers to an update it has not promoted yet: the
-// new version, created, while reads still show the old one.
+// new version, created, with the events it starts with, while reads still show
+// the old one.
 func pendingVersion(m flaps.Machine) flaps.Machine {
 	p := m.Pending
-	m.InstanceID, m.State = p.InstanceID, flaps.StateCreated
+	m.InstanceID, m.State, m.Events = p.InstanceID, flaps.StateCreated, nil
+	for _, ev := range p.Launch {
+		m.AddEvent(ev)
+	}
 	if p.Request.Config != nil {
 		m.Config = p.Request.Config
 	}
@@ -855,7 +874,7 @@ func (s *Server) promoteUpdate(app, mID, instance string) {
 		}
 		m.Pending = nil
 		launch = !p.Request.SkipLaunch && !restsAfterUpdate[p.From]
-		applyVersion(m, p.Request, p.InstanceID, flaps.StateReplacing, s.clk.Now().UTC().Format(time.RFC3339Nano))
+		applyVersion(m, p.Request, p.InstanceID, flaps.StateReplacing, s.clk.Now(), p.Launch)
 		return nil
 	})
 	if err == nil {
@@ -947,7 +966,7 @@ func (s *Server) deleteMachine(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startMachine(w http.ResponseWriter, r *http.Request) {
 	// Start returns a MachineStartResponse (with the previous state), matching
 	// fly-go/flaps.
-	if prev, ok := s.transition(w, r, flaps.StateStarting, startable, s.backend.Start); ok {
+	if prev, ok := s.transition(w, r, flaps.StateStarting, startRequested, startable, s.backend.Start); ok {
 		writeJSON(w, http.StatusOK, flaps.MachineStartResponse{Status: "ok", PreviousState: string(prev)})
 	}
 }
@@ -960,7 +979,7 @@ func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeJSON(w, r, &in) {
 		return
 	}
-	if _, ok := s.transition(w, r, flaps.StateStopping, nil, s.backend.Stop); ok {
+	if _, ok := s.transition(w, r, flaps.StateStopping, stopRequested, nil, s.backend.Stop); ok {
 		writeJSON(w, http.StatusOK, struct{}{})
 	}
 }
@@ -971,7 +990,7 @@ func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
 func (s *Server) restartMachine(w http.ResponseWriter, r *http.Request) {
 	// force_stop is accepted (mudflaps settles instantly regardless).
 	_ = r.URL.Query().Get("force_stop")
-	if _, ok := s.transition(w, r, flaps.StateStarting, restartable, s.backend.Restart); ok {
+	if _, ok := s.transition(w, r, flaps.StateStarting, restartRequested, restartable, s.backend.Restart); ok {
 		writeJSON(w, http.StatusOK, struct {
 			OK bool `json:"ok"`
 		}{true})
@@ -981,7 +1000,7 @@ func (s *Server) restartMachine(w http.ResponseWriter, r *http.Request) {
 // suspendMachine moves a machine suspending -> suspended. Resume is a normal
 // start.
 func (s *Server) suspendMachine(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.transition(w, r, flaps.StateSuspending, nil, s.backend.Suspend); ok {
+	if _, ok := s.transition(w, r, flaps.StateSuspending, suspensionRequested, nil, s.backend.Suspend); ok {
 		writeJSON(w, http.StatusOK, struct{}{})
 	}
 }
@@ -1142,17 +1161,8 @@ func (s *Server) settleCreated(app, mID string) {
 		if m.State != flaps.StateCreated {
 			return nil
 		}
-		m.State = flaps.StateStopped
-		if n := len(m.Versions); n > 0 {
-			m.Versions[n-1].State = flaps.StateStopped
-		}
-		m.AddEvent(flaps.MachineEvent{
-			ID:        id.Instance(),
-			Type:      flaps.EventUpdate,
-			Status:    string(flaps.StateStopped),
-			Source:    flaps.EventSourceFlyd,
-			Timestamp: s.clk.Now().UnixMilli(),
-		})
+		m.SetState(flaps.StateStopped)
+		m.AddEvent(flaps.NewEvent(s.clk.Now(), flaps.EventUpdate, string(flaps.StateStopped), nil))
 		return nil
 	})
 	if err != nil {
@@ -1168,13 +1178,32 @@ func (s *Server) settleCreated(app, mID string) {
 // a machine being replaced.
 const createdSettleRecheck = 250 * time.Millisecond
 
-// transition sets a transient state and schedules the advance to rest. allowed,
-// when not nil, vets the machine as it is (after its host): an error
-// that is a failedPrecondition answers 412 and changes nothing. It returns the
-// machine's previous state and whether it succeeded; on failure it has already
-// written the error response, and the caller writes the success body (which
-// differs per endpoint).
-func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient flaps.MachineState, allowed func(*flaps.Machine) error, advance func(app, id string)) (flaps.MachineState, bool) {
+// The events of what the API asks of a machine. A restart reads stopping, though
+// the machine itself reads starting (see restartMachine).
+func startRequested(at time.Time) flaps.MachineEvent {
+	return flaps.RequestEvent(at, flaps.EventStart, string(flaps.StateStarting), nil)
+}
+
+func stopRequested(at time.Time) flaps.MachineEvent {
+	reason := ""
+	return flaps.RequestEvent(at, flaps.EventStop, string(flaps.StateStopping), &flaps.EventRequest{Reason: &reason})
+}
+
+func restartRequested(at time.Time) flaps.MachineEvent {
+	return flaps.RequestEvent(at, flaps.EventRestart, string(flaps.StateStopping), nil)
+}
+
+func suspensionRequested(at time.Time) flaps.MachineEvent {
+	return flaps.RequestEvent(at, flaps.EventSuspension, string(flaps.StateSuspending), nil)
+}
+
+// transition sets a transient state, records the event asked makes of the
+// request, and schedules the advance to rest. allowed, when not nil, vets the
+// machine as it is (after its host): an error that is a failedPrecondition
+// answers 412 and changes nothing. It returns the machine's previous state and
+// whether it succeeded; on failure it has already written the error response,
+// and the caller writes the success body (which differs per endpoint).
+func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient flaps.MachineState, asked func(time.Time) flaps.MachineEvent, allowed func(*flaps.Machine) error, advance func(app, id string)) (flaps.MachineState, bool) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	if s.rejectIfLeased(w, r, app, mID) {
 		return "", false
@@ -1194,6 +1223,7 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient fl
 		}
 		prev = m.State
 		m.State = transient
+		m.AddEvent(asked(s.clk.Now()))
 		return nil
 	})
 	if s.handleFailedPrecondition(w, err) || s.handleHostDown(w, err) || s.handleLookupError(w, err) {

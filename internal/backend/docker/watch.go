@@ -73,21 +73,7 @@ func (b *Backend) checkExit(ctx context.Context, app, machineID string) error {
 		state = flaps.StateFailed
 	}
 	ev := b.event(flaps.EventExit)
-	exitedAt := in.State.FinishedAt
-	if exitedAt.IsZero() {
-		exitedAt = b.clk.Now()
-	}
-	ev.Request = &flaps.EventRequest{
-		ExitEvent: &flaps.ExitEvent{
-			Restarting:  plan.again,
-			GuestSignal: -1,
-			ExitCode:    in.State.ExitCode,
-			Signal:      -1,
-			OOMKilled:   in.State.OOMKilled,
-			ExitedAt:    exitedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
-		},
-		RestartCount: plan.count,
-	}
+	ev.Request = b.exitRequest(in.State, flaps.ExitEvent{Restarting: plan.again}, plan.count)
 	if b.move(app, machineID, flaps.StateStarted, state, ev) && plan.again {
 		b.rebootLater(app, machineID, plan.delay)
 	}

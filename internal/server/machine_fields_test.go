@@ -137,8 +137,8 @@ func TestMachineChecksFromConfig(t *testing.T) {
 	}
 }
 
-// TestMachineEventsOnTheWire: machine reads carry the events the backend
-// recorded, newest first.
+// TestMachineEventsOnTheWire: machine reads carry the events of what was asked
+// and of what happened, newest first and 5 at most, as Fly's do.
 func TestMachineEventsOnTheWire(t *testing.T) {
 	h := newHarness(t)
 	m := h.createStartedMachine("demo")
@@ -149,9 +149,8 @@ func TestMachineEventsOnTheWire(t *testing.T) {
 	_, body := h.do(http.MethodGet, "/v1/apps/demo/machines/"+m.ID, nil, nil)
 	var got flaps.Machine
 	h.mustJSON(body, &got)
-	if len(got.Events) != 2 || got.Events[0].Type != flaps.EventStop || got.Events[0].Status != "stopped" ||
-		got.Events[1].Type != flaps.EventLaunch || got.Events[1].Status != "started" {
-		t.Fatalf("events = %+v, want stop/stopped then launch/started", got.Events)
+	if h := history(got.Events); h != "promote pending flyd, launch created user, start started flyd, stop stopping user, exit stopped flyd" {
+		t.Fatalf("events = %s, want the newest five", h)
 	}
 }
 

@@ -12,7 +12,6 @@ import (
 
 	"github.com/intentius/mudflaps/internal/backend"
 	"github.com/intentius/mudflaps/internal/flaps"
-	"github.com/intentius/mudflaps/internal/id"
 	"github.com/intentius/mudflaps/internal/store"
 )
 
@@ -103,20 +102,56 @@ func (b *Backend) enqueue(app, machineID, what string, op func(ctx context.Conte
 // settle moves the machine to state and records the event; a machine that is
 // gone from the store (destroyed, app deleted) is a quiet cancellation.
 func (b *Backend) settle(app, machineID string, state flaps.MachineState, eventType string) {
-	err := b.store.SetMachineState(app, machineID, state, b.event(eventType))
+	b.written(app, machineID, b.store.SetMachineState(app, machineID, state, b.event(eventType)))
+}
+
+// settleStarted settles a machine whose boot, or resume, went well.
+func (b *Backend) settleStarted(app, machineID string) {
+	b.written(app, machineID, b.store.SetMachineState(app, machineID, flaps.StateStarted, flaps.StartedEvent(b.clk.Now())))
+}
+
+// record writes onto the machine what an operation did, with the same quiet
+// cancellation as settle.
+func (b *Backend) record(app, machineID string, fn func(m *flaps.Machine)) {
+	_, err := b.store.UpdateMachine(app, machineID, func(m *flaps.Machine) error {
+		fn(m)
+		return nil
+	})
+	b.written(app, machineID, err)
+}
+
+// written logs a failed write of a machine that is still there.
+func (b *Backend) written(app, machineID string, err error) {
 	if err != nil && !errors.Is(err, store.ErrMachineNotFound) && !errors.Is(err, store.ErrAppNotFound) {
-		b.log.Warn("docker settle failed", "app", app, "machine", machineID, "state", state, "err", err)
+		b.log.Warn("docker settle failed", "app", app, "machine", machineID, "err", err)
 	}
 }
 
 // event is a new event of the backend's; the store sets its status.
 func (b *Backend) event(eventType string) flaps.MachineEvent {
-	return flaps.MachineEvent{
-		ID:        id.Instance(),
-		Type:      eventType,
-		Source:    flaps.EventSourceFlyd,
-		Timestamp: b.clk.Now().UnixMilli(),
+	return flaps.NewEvent(b.clk.Now(), eventType, "", nil)
+}
+
+// requestedExit is the exit of a process that a stop or a restart has just
+// ended, with what its container, stopped but still there, tells of it; count
+// is how many times the restart policy had started the machine.
+func (b *Backend) requestedExit(ctx context.Context, app, machineID string, count int) flaps.MachineEvent {
+	ev := flaps.NewEvent(b.clk.Now(), flaps.EventExit, string(flaps.StateStopped), nil)
+	if in, err := b.inspectMachine(ctx, app, machineID); err == nil {
+		ev.Request = b.exitRequest(in.State, flaps.ExitEvent{RequestedStop: true}, count)
 	}
+	return ev
+}
+
+// exitRequest completes the detail of an exit with the state of the container
+// that ended.
+func (b *Backend) exitRequest(in ContainerState, exit flaps.ExitEvent, count int) *flaps.EventRequest {
+	exit.ExitCode, exit.OOMKilled = in.ExitCode, in.OOMKilled
+	at := in.FinishedAt
+	if at.IsZero() {
+		at = b.clk.Now()
+	}
+	return flaps.ExitRequest(exit, at, count)
 }
 
 // move is settle for a change nobody asked for: it reports false, changing
@@ -181,7 +216,7 @@ func (b *Backend) Start(app, machineID string) {
 			}
 			return b.boot(ctx, app, machineID, flaps.EventStart)
 		}
-		b.settle(app, machineID, flaps.StateStarted, flaps.EventStart)
+		b.settleStarted(app, machineID)
 		return nil
 	})
 }
@@ -190,13 +225,17 @@ func (b *Backend) Start(app, machineID string) {
 // (the container's own, set at creation) and settles in stopped.
 func (b *Backend) Stop(app, machineID string) {
 	b.enqueue(app, machineID, "stop", func(ctx context.Context) error {
-		b.reboots.forget(machineKey(app, machineID))
+		count := b.reboots.forget(machineKey(app, machineID))
 		err := b.client.StopContainer(ctx, b.containerName(app, machineID), "", nil)
 		if err != nil && !IsNotFound(err) {
 			b.settleFromContainer(ctx, app, machineID, flaps.EventStop)
 			return err
 		}
-		b.settle(app, machineID, flaps.StateStopped, flaps.EventStop)
+		exit := b.requestedExit(ctx, app, machineID, count)
+		b.record(app, machineID, func(m *flaps.Machine) {
+			m.SetState(flaps.StateStopped)
+			m.AddRequestedExit(exit)
+		})
 		return nil
 	})
 }
@@ -205,7 +244,7 @@ func (b *Backend) Stop(app, machineID string) {
 // machine afresh.
 func (b *Backend) Restart(app, machineID string) {
 	b.enqueue(app, machineID, "restart", func(ctx context.Context) error {
-		b.reboots.forget(machineKey(app, machineID))
+		count := b.reboots.forget(machineKey(app, machineID))
 		// As on Fly, a restart boots the machine afresh: the container is
 		// stopped as config.stop_config says and replaced, so the root
 		// filesystem is the image's again; the volumes keep their data.
@@ -214,10 +253,15 @@ func (b *Backend) Restart(app, machineID string) {
 			b.settleFromContainer(ctx, app, machineID, flaps.EventRestart)
 			return err
 		}
+		exit := b.requestedExit(ctx, app, machineID, count)
+		b.record(app, machineID, func(m *flaps.Machine) { m.AddRequestedExit(exit) })
 		if err := b.removeContainer(ctx, name); err != nil {
 			b.settleFromContainer(ctx, app, machineID, flaps.EventRestart)
 			return err
 		}
+		b.record(app, machineID, func(m *flaps.Machine) {
+			m.AddEvent(flaps.NewEvent(b.clk.Now(), flaps.EventRestart, string(flaps.StateStarting), nil))
+		})
 		return b.boot(ctx, app, machineID, flaps.EventRestart)
 	})
 }
@@ -227,10 +271,10 @@ func (b *Backend) Suspend(app, machineID string) {
 	b.enqueue(app, machineID, "suspend", func(ctx context.Context) error {
 		if err := b.client.PauseContainer(ctx, b.containerName(app, machineID)); err != nil {
 			b.reboots.forget(machineKey(app, machineID))
-			b.settleFromContainer(ctx, app, machineID, flaps.EventSuspend)
+			b.settleFromContainer(ctx, app, machineID, flaps.EventSuspension)
 			return err
 		}
-		b.settle(app, machineID, flaps.StateSuspended, flaps.EventSuspend)
+		b.settle(app, machineID, flaps.StateSuspended, flaps.EventSuspension)
 		return nil
 	})
 }
@@ -279,7 +323,8 @@ func (b *Backend) Destroy(app, machineID string) {
 }
 
 // boot creates the machine's container from its current record and starts
-// it, settling in started — or in failed when that is not possible.
+// it, settling in started — or, when that is not possible, in failed, with an
+// event of type eventType, the operation that asked for the boot.
 func (b *Backend) boot(ctx context.Context, app, machineID, eventType string) error {
 	m, err := b.store.GetMachine(app, machineID)
 	if err != nil {
@@ -295,7 +340,7 @@ func (b *Backend) boot(ctx context.Context, app, machineID, eventType string) er
 		b.settle(app, machineID, flaps.StateFailed, eventType)
 		return err
 	}
-	b.settle(app, machineID, flaps.StateStarted, eventType)
+	b.settleStarted(app, machineID)
 	return nil
 }
 
