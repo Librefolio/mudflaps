@@ -383,6 +383,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of the machine's policy held the machine. Fly answers `{"ok": true}` there and
   ignores it: no event, and the machine starts again. So does mudflaps now; a
   stop holds the machine only if it comes while the machine runs.
+- Docker backend: a start asked for in that pause booted the machine at once, as
+  on Fly, but without the `restart starting` event of its policy, and with
+  `restart_count` and the pauses starting over. As on Fly, the event is there
+  and they go on.
 - Docker backend: an exit during a short restart of the daemon went unnoticed,
   and the machine read `started` with nothing running. Every started machine is
   now checked when the daemon's event stream opens again.

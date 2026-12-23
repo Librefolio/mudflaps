@@ -759,10 +759,11 @@ func TestIntegrationUpdateWaitsForItsSecrets(t *testing.T) {
 	}
 }
 
-// TestIntegrationStopBetweenCrashes: a machine that keeps crashing takes a stop
+// TestIntegrationBetweenCrashes: a machine that keeps crashing takes a stop
 // asked for in the pause before its restart and ignores it, as on Fly: it starts
-// again, and crashes again, with the count of its restarts going on.
-func TestIntegrationStopBetweenCrashes(t *testing.T) {
+// again, and crashes again, with the count of its restarts going on. A start
+// ends the pause at once, and an update without launch holds the machine.
+func TestIntegrationBetweenCrashes(t *testing.T) {
 	s := startStack(t, time.Hour)
 	if code, body := s.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: "crash", OrgSlug: "personal"}, nil); code != http.StatusCreated {
 		t.Fatalf("create app: %d %s", code, body)
@@ -798,4 +799,33 @@ func TestIntegrationStopBetweenCrashes(t *testing.T) {
 	if exit := after[0].Request; *exit.RestartCount != 5 || !exit.ExitEvent.Restarting || exit.ExitEvent.RequestedStop {
 		t.Fatalf("exit after a stop in the pause = %+v, %d restarts; want one more crash", exit.ExitEvent, *exit.RestartCount)
 	}
+
+	// The pause now lasts 3.2 s.
+	if code, body := s.do(http.MethodPost, "/v1/apps/crash/machines/"+m.ID+"/start", nil, nil); code != http.StatusOK || !strings.Contains(string(body), `"previous_state":"stopped"`) {
+		t.Fatalf("start in the pause = %d %s, want 200 from stopped", code, body)
+	}
+	crashes(7)
+	before, after = after, s.events("crash", m.ID, "?limit=50")
+	if got, want := history(after), history(before)+", start starting user, restart starting flyd, start started flyd, exit stopped flyd"; got != want {
+		t.Fatalf("events after a start in the pause:\n%s\nwant\n%s", got, want)
+	}
+	if got := *after[0].Request.RestartCount; got != 6 {
+		t.Fatalf("exit after a start in the pause has %d restarts, want the count going on to 6", got)
+	}
+	if paused := after[2].Timestamp - after[4].Timestamp; paused > 3000 {
+		t.Fatalf("a start in the pause left it %d ms long, want it cut short", paused)
+	}
+
+	// And now 6.4 s.
+	off := `{"image": "` + itImage + `", "env": {"CRASH_AFTER": "200ms", "CRASH_CODE": "3"}, "restart": {"policy": "no"}}`
+	if code, body := s.do(http.MethodPost, "/v1/apps/crash/machines/"+m.ID, map[string]any{"config": rawJSON(off), "skip_launch": true}, nil); code != http.StatusOK {
+		t.Fatalf("update in the pause = %d %s", code, body)
+	}
+	s.waitFor("crash", m.ID, flaps.StateStopped)
+	held := history(s.events("crash", m.ID, "?limit=50"))
+	time.Sleep(8 * time.Second)
+	if got := history(s.events("crash", m.ID, "?limit=50")); got != held {
+		t.Fatalf("events after an update in the pause:\n%s\nwant the machine to rest\n%s", got, held)
+	}
+	s.waitFor("crash", m.ID, flaps.StateStopped)
 }

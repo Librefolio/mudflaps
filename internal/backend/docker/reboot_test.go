@@ -161,17 +161,7 @@ func TestRestartPolicyYieldsToOperations(t *testing.T) {
 	b, st, clk := openOnFakeClock(t, fd)
 	startedMachine(t, fd, b, st, "m1", `, "restart": {"policy": "always"}`)
 
-	// A start does not wait for the end of the pause, and the count is new.
 	crashed(t, fd, st, clk, "m1", 1)
-	setState(t, st, "m1", flaps.StateStarting)
-	b.Start("demo", "m1")
-	waitState(t, st, "m1", flaps.StateStarted)
-	started := fd.container("mf-demo-m1").ID
-	clk.Advance(time.Hour)
-	if m := crashed(t, fd, st, clk, "m1", 1); *m.Events[0].Request.RestartCount != 0 || fd.container(started) == nil {
-		t.Fatalf("after a start in the pause: %s, count %d; want one boot and a new count", history(m), *m.Events[0].Request.RestartCount)
-	}
-
 	setState(t, st, "m1", flaps.StateReplacing)
 	b.Update("demo", "m1", false)
 	m := waitState(t, st, "m1", flaps.StateStopped)
@@ -198,6 +188,52 @@ func TestRestartPolicyYieldsToOperations(t *testing.T) {
 	setState(t, st, "m1", flaps.StateDestroying)
 	b.Destroy("demo", "m1")
 	waitPending(t, clk, 0)
+}
+
+// TestStartCutsThePauseShort: as on Fly, a start asked for in the pause ends it
+// at once, with the event of the policy's restart after its own, and the count
+// and the pauses go on from there; one asked for at rest starts them over.
+func TestStartCutsThePauseShort(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.images["app:1"] = true
+	b, st, clk := openOnFakeClock(t, fd)
+	startedMachine(t, fd, b, st, "m1", `, "restart": {"policy": "always"}`)
+	crashed(t, fd, st, clk, "m1", 1)
+	clk.Advance(rebootDelayMin)
+	waitState(t, st, "m1", flaps.StateStarted)
+
+	crashed(t, fd, st, clk, "m1", 1)
+	ask(t, st, "m1", flaps.EventStart, flaps.StateStarting)
+	b.Start("demo", "m1")
+	m := waitState(t, st, "m1", flaps.StateStarted)
+	if got := history(m); !strings.HasSuffix(got, "exit stopped, start asked, restart starting, start started") {
+		t.Fatalf("events after a start in the pause = %s", got)
+	}
+	started := fd.container("mf-demo-m1").ID
+	waitPending(t, clk, 0)
+
+	m = crashed(t, fd, st, clk, "m1", 1)
+	if got := *m.Events[0].Request.RestartCount; got != 2 || fd.container(started) == nil {
+		t.Fatalf("after a start in the pause: %d restarts, want one boot and the count going on to 2", got)
+	}
+	clk.Advance(4*rebootDelayMin - time.Millisecond)
+	if m, _ := st.GetMachine("demo", "m1"); m.State != flaps.StateStopped {
+		t.Fatalf("state before the third pause ends = %s, want stopped", m.State)
+	}
+	clk.Advance(time.Millisecond)
+	waitState(t, st, "m1", flaps.StateStarted)
+
+	ask(t, st, "m1", flaps.EventStop, flaps.StateStopping)
+	b.Stop("demo", "m1", flaps.StopOptions{})
+	waitState(t, st, "m1", flaps.StateStopped)
+	ask(t, st, "m1", flaps.EventStart, flaps.StateStarting)
+	b.Start("demo", "m1")
+	if got := history(waitState(t, st, "m1", flaps.StateStarted)); !strings.HasSuffix(got, "stop asked, exit stopped, start asked, start started") {
+		t.Fatalf("events after a start at rest = %s", got)
+	}
+	if m := crashed(t, fd, st, clk, "m1", 1); *m.Events[0].Request.RestartCount != 0 {
+		t.Fatalf("after a start at rest: %d restarts, want a new count", *m.Events[0].Request.RestartCount)
+	}
 }
 
 // TestRestartPolicySurvivesAFailedRemoval: a daemon that does not remove the

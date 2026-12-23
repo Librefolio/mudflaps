@@ -241,3 +241,28 @@ func TestStopBetweenCrashAndRestart(t *testing.T) {
 		t.Fatalf("after a stop in the pause the machine does not await its restart: %s %v", m.State, err)
 	}
 }
+
+// TestUpdateBetweenCrashAndRestart: an update asked for in the pause between a
+// crash and the restart holds the machine, as on Fly, with skip_launch or
+// without it and whatever its new restart policy: it does not boot, and the old
+// version's policy has nothing left to start.
+func TestUpdateBetweenCrashAndRestart(t *testing.T) {
+	for name, req := range map[string]flaps.CreateMachineRequest{
+		"no policy, skip_launch": {Config: &flaps.MachineConfig{Image: "nginx", Restart: &flaps.Restart{Policy: "no"}}, SkipLaunch: true},
+		"always, skip_launch":    {Config: &flaps.MachineConfig{Image: "nginx", Restart: &flaps.Restart{Policy: "always"}}, SkipLaunch: true},
+		"always":                 {Config: &flaps.MachineConfig{Image: "nginx", Restart: &flaps.Restart{Policy: "always"}}},
+	} {
+		st := store.New()
+		h, rec := newRecordingHarnessOn(t, st)
+		m := h.createStartedMachine("demo")
+		crashIn(t, st, "demo", m.ID, h.clk.Now())
+		h.ok(http.MethodPost, "/v1/apps/demo/machines/"+m.ID, req, nil)
+		h.settle("demo", m.ID, "", flaps.StateStopped)
+		if m, _ := st.GetMachine("demo", m.ID); m.AwaitingRestart() {
+			t.Errorf("%s: after an update in the pause the machine awaits its restart", name)
+		}
+		if got, want := rec.log(), "Update demo/"+m.ID+" launch=false"; got[len(got)-1] != want {
+			t.Errorf("%s: last backend call %q, want %q", name, got[len(got)-1], want)
+		}
+	}
+}

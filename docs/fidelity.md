@@ -249,6 +249,14 @@ if it comes while the machine runs. To tell the pause from a machine at rest, lo
 at its newest `exit` event: `restarting` is `true` in the pause, and `false`
 after a stop that was carried out.
 
+An update holds it whenever it comes, if it has `skip_launch`. In the pause it
+does so without `skip_launch` too, as for any machine that reads `stopped`: the
+new version waits for a start. A start in the pause answers `200`, with
+`previous_state` `stopped`, and ends it at once: the machine records `start
+starting`, then the `restart starting` of its policy, and `restart_count` and the
+pauses go on from there. So does Fly (measured 2026-12-23: five updates with
+`skip_launch`, one without, two starts).
+
 A lease that is not the caller's, an unreachable host or a body that is not valid
 is refused in the pause as at any other time; Fly's answers there have not been
 measured. Only the Docker backend has such a pause: the memory backend's
@@ -338,6 +346,7 @@ happens to the machine has `flyd`:
 | Suspend | *`suspension suspending`*, `suspension suspended` |
 | Write of a metadata key | `metadata_update started`: the status is the state the machine is in |
 | The process ends and the restart policy starts it again | `exit stopped`, `restart starting`, `start started` |
+| The same, with a start asked for in the pause | `exit stopped`, *`start starting`*, `restart starting`, `start started` |
 
 An event's `id` is a ULID: events sort by it as they were recorded, also within
 one millisecond. `request` has Fly's members, but for `rootfs_usage`:

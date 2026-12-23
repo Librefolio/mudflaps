@@ -117,8 +117,9 @@ decides:
   reads `stopped` for a pause, then boots on a new container, with a fresh root
   filesystem and the secrets of its version, as Fly does. The pauses are those
   of Docker's own policies: 100 ms, doubling up to a minute, and starting over
-  once the machine has run for 10 s. A start, restart, update or destroy asked
-  for during the pause takes the machine over; a stop is ignored, as on Fly (see
+  once the machine has run for 10 s. A start asked for during the pause ends it
+  at once, and the pauses go on growing from there; a restart, update or destroy
+  takes the machine over; a stop is ignored, as on Fly (see
   [fidelity](fidelity.md#stopping-a-machine-that-keeps-crashing));
 - it does not: the machine settles in `stopped` (exit code 0) or `failed` (any
   other code, or an OOM kill).

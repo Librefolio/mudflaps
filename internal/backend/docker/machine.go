@@ -191,11 +191,19 @@ func (b *Backend) Create(app, machineID string) {
 // Start resumes a suspended machine, keeping its root filesystem, and boots
 // any other on a new container: as on Fly, a machine started again after a
 // stop (or an exit) gets a fresh root filesystem, while its volumes keep their
-// data. A machine with no container (after skip_launch) gets its first one, and
-// one that waits for its restart policy boots at once instead.
+// data. A machine with no container (after skip_launch) gets its first one. One
+// that waits for its restart policy does not wait any longer: as on Fly, that
+// restart comes at once, with its event, and is one of the policy's.
 func (b *Backend) Start(app, machineID string) {
 	b.enqueue(app, machineID, "start", func(ctx context.Context) error {
-		b.reboots.forget(machineKey(app, machineID))
+		if m, err := b.store.GetMachine(app, machineID); err == nil && m.PauseCutShort() {
+			b.reboots.cutShort(machineKey(app, machineID))
+			b.record(app, machineID, func(m *flaps.Machine) {
+				m.AddEvent(flaps.NewEvent(b.clk.Now(), flaps.EventRestart, string(flaps.StateStarting), nil))
+			})
+		} else {
+			b.reboots.forget(machineKey(app, machineID))
+		}
 		in, err := b.inspectMachine(ctx, app, machineID)
 		switch {
 		case IsNotFound(err):
