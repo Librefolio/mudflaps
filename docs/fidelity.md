@@ -238,6 +238,22 @@ header.
   create response carries its `nonce`, as the spec describes, and no other
   response does.
 
+## Stopping a machine that keeps crashing
+
+Between a crash and the restart of its policy a machine reads `stopped`, but it
+is not at rest. A stop asked for in that pause answers `200` with `{"ok": true}`,
+as any other, and does nothing: it records no event, and the machine starts
+again when the pause is over. So does Fly (measured 2026-12-23, four times out
+of four, after 3, 4, 7 and 8 crashes in a row). A stop holds such a machine only
+if it comes while the machine runs. To tell the pause from a machine at rest, look
+at its newest `exit` event: `restarting` is `true` in the pause, and `false`
+after a stop that was carried out.
+
+A lease that is not the caller's, an unreachable host or a body that is not valid
+is refused in the pause as at any other time; Fly's answers there have not been
+measured. Only the Docker backend has such a pause: the memory backend's
+processes never end on their own.
+
 ## The wait endpoint
 
 `GET /v1/apps/{app}/machines/{id}/wait?state=&version=&timeout=` blocks until the

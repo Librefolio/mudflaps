@@ -192,7 +192,7 @@ func startStackWith(t *testing.T, idle time.Duration, mutate func(*docker.Config
 	go func() { _ = srv.Proxy().Serve(ctx, ln); close(done) }()
 	s := &stack{harness: &harness{t: t, ts: ts}, srv: srv, proxy: "http://" + ln.Addr().String(), dataDir: cfg.DataDir}
 	t.Cleanup(func() {
-		for _, app := range []string{"web", "idle", "snap", "down", "skip", "race", "shared", "late"} {
+		for _, app := range []string{"web", "idle", "snap", "down", "skip", "race", "shared", "late", "crash"} {
 			s.do(http.MethodDelete, "/v1/apps/"+app, nil, nil)
 		}
 		cancel()
@@ -756,5 +756,46 @@ func TestIntegrationUpdateWaitsForItsSecrets(t *testing.T) {
 	}
 	if out := s.exec("late", m.ID, "env", "RELEASE") + s.exec("late", m.ID, "env", "TOKEN"); out != "2\nx\n" {
 		t.Fatalf("RELEASE and TOKEN after the update = %q, want the new ones", out)
+	}
+}
+
+// TestIntegrationStopBetweenCrashes: a machine that keeps crashing takes a stop
+// asked for in the pause before its restart and ignores it, as on Fly: it starts
+// again, and crashes again, with the count of its restarts going on.
+func TestIntegrationStopBetweenCrashes(t *testing.T) {
+	s := startStack(t, time.Hour)
+	if code, body := s.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: "crash", OrgSlug: "personal"}, nil); code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", code, body)
+	}
+	cfg := `{"image": "` + itImage + `", "env": {"CRASH_AFTER": "200ms", "CRASH_CODE": "3"}, "restart": {"policy": "always"}}`
+	code, body := s.do(http.MethodPost, "/v1/apps/crash/machines", map[string]any{"config": rawJSON(cfg)}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("create machine: %d %s", code, body)
+	}
+	var m flaps.Machine
+	s.mustJSON(body, &m)
+	crashes := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(time.Minute)
+		for s.countEvents("crash", m.ID, flaps.EventExit) < n {
+			if time.Now().After(deadline) {
+				t.Fatalf("no crash number %d: %s", n, history(s.events("crash", m.ID, "?limit=50")))
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	crashes(5) // the pause after the fifth lasts 1.6 s
+	before := s.events("crash", m.ID, "?limit=50")
+	if code, body := s.do(http.MethodPost, "/v1/apps/crash/machines/"+m.ID+"/stop", nil, nil); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"ok":true}` {
+		t.Fatalf("stop in the pause = %d %s, want 200 {\"ok\":true}", code, body)
+	}
+	crashes(6)
+	after := s.events("crash", m.ID, "?limit=50")
+	if got, want := history(after), history(before)+", restart starting flyd, start started flyd, exit stopped flyd"; got != want {
+		t.Fatalf("events after a stop in the pause:\n%s\nwant\n%s", got, want)
+	}
+	if exit := after[0].Request; *exit.RestartCount != 5 || !exit.ExitEvent.Restarting || exit.ExitEvent.RequestedStop {
+		t.Fatalf("exit after a stop in the pause = %+v, %d restarts; want one more crash", exit.ExitEvent, *exit.RestartCount)
 	}
 }

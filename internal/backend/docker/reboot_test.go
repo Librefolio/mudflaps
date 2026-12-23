@@ -152,8 +152,9 @@ func TestRestartPolicyOnFailure(t *testing.T) {
 	}
 }
 
-// TestRestartPolicyYieldsToOperations: what is asked of a machine during the
-// pause takes it over; the policy does nothing more.
+// TestRestartPolicyYieldsToOperations: an operation on a machine during the
+// pause takes it over; the policy does nothing more. A stop is not one: the
+// server ignores it there, as Fly does.
 func TestRestartPolicyYieldsToOperations(t *testing.T) {
 	fd := newFakeDaemon(t)
 	fd.images["app:1"] = true
@@ -171,28 +172,18 @@ func TestRestartPolicyYieldsToOperations(t *testing.T) {
 		t.Fatalf("after a start in the pause: %s, count %d; want one boot and a new count", history(m), *m.Events[0].Request.RestartCount)
 	}
 
-	for op, call := range map[string]func(){
-		"stop": func() {
-			ask(t, st, "m1", flaps.EventStop, flaps.StateStopping)
-			b.Stop("demo", "m1", flaps.StopOptions{})
-		},
-		"update without launch": func() {
-			setState(t, st, "m1", flaps.StateReplacing)
-			b.Update("demo", "m1", false)
-		},
-	} {
-		call()
-		m := waitState(t, st, "m1", flaps.StateStopped)
-		waitPending(t, clk, 0)
-		clk.Advance(time.Hour)
-		if m2, _ := st.GetMachine("demo", "m1"); m2.State != flaps.StateStopped || m2.AwaitingRestart() || len(m2.Events) != len(m.Events) {
-			t.Fatalf("after a %s in the pause: %s %s, want it to rest", op, m2.State, history(m2))
-		}
-		setState(t, st, "m1", flaps.StateStarting)
-		b.Start("demo", "m1")
-		waitState(t, st, "m1", flaps.StateStarted)
-		crashed(t, fd, st, clk, "m1", 1)
+	setState(t, st, "m1", flaps.StateReplacing)
+	b.Update("demo", "m1", false)
+	m := waitState(t, st, "m1", flaps.StateStopped)
+	waitPending(t, clk, 0)
+	clk.Advance(time.Hour)
+	if m2, _ := st.GetMachine("demo", "m1"); m2.State != flaps.StateStopped || m2.AwaitingRestart() || len(m2.Events) != len(m.Events) {
+		t.Fatalf("after an update without launch in the pause: %s %s, want it to rest", m2.State, history(m2))
 	}
+	setState(t, st, "m1", flaps.StateStarting)
+	b.Start("demo", "m1")
+	waitState(t, st, "m1", flaps.StateStarted)
+	crashed(t, fd, st, clk, "m1", 1)
 
 	// A pause that ends just as a start is asked for leaves the machine to it.
 	setState(t, st, "m1", flaps.StateStarting)
