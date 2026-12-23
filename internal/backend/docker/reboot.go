@@ -23,7 +23,8 @@ const (
 )
 
 // reboots holds, by machine key, what the restart policy has done to each
-// machine since it was last started, stopped or updated on request.
+// machine since it was last started, stopped or updated on request. A start
+// that only cuts a pause short does not count.
 type reboots struct {
 	mu        sync.Mutex
 	byMachine map[string]*rebootState
@@ -97,6 +98,16 @@ func (r *reboots) forget(key string) int {
 	}
 	r.drop(key)
 	return count
+}
+
+// cutShort ends the pause under way, if any, because the machine starts now; the
+// count and the pauses go on from there.
+func (r *reboots) cutShort(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st := r.byMachine[key]; st != nil && st.timer != nil {
+		st.timer.Stop()
+	}
 }
 
 // forgetApp forgets every machine of an app.

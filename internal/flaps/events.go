@@ -30,7 +30,7 @@ type MachineEvent struct {
 type EventRequest struct {
 	// Of an exit. RestartCount is how many times the restart policy had
 	// started the machine again, before this exit, since it was last started
-	// on request.
+	// on request, but for a start that only cut a pause short.
 	ExitEvent    *ExitEvent `json:"exit_event,omitempty"`
 	RestartCount *int       `json:"restart_count,omitempty"`
 
@@ -233,9 +233,21 @@ func (m *Machine) VersionEvents() []MachineEvent {
 // event.
 func (m *Machine) AwaitingRestart() bool {
 	events := m.lifecycleEvents()
-	if m.State != StateStopped || len(events) == 0 {
-		return false
+	return m.State == StateStopped && len(events) > 0 && events[0].restarts()
+}
+
+// PauseCutShort reports whether the machine is starting because a start came
+// while it awaited its restart (see AwaitingRestart), and nothing has happened
+// to it since.
+func (m *Machine) PauseCutShort() bool {
+	events := m.lifecycleEvents()
+	for len(events) > 0 && events[0].Type == EventStart && events[0].Source == EventSourceUser {
+		events = events[1:]
 	}
-	last := events[0]
-	return last.Type == EventExit && last.Request != nil && last.Request.ExitEvent != nil && last.Request.ExitEvent.Restarting
+	return m.State == StateStarting && len(events) > 0 && events[0].restarts()
+}
+
+// restarts reports whether ev is an exit that a restart policy answers.
+func (ev MachineEvent) restarts() bool {
+	return ev.Type == EventExit && ev.Request != nil && ev.Request.ExitEvent != nil && ev.Request.ExitEvent.Restarting
 }
