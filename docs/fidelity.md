@@ -629,7 +629,10 @@ traffic: Fly stops some of them, mudflaps only those with none. The proxy's erro
 mudflaps' choice; its bodies start with Fly's proxy error codes (`PR04`,
 `PM03`, …). A started machine that does not listen gets, as on Fly, a `502`
 with no body; Fly answers it only after some 36 s of trying, mudflaps after
-`-proxy-refused-retry` (`MUDFLAPS_PROXY_REFUSED_RETRY`, default `0`).
+`-proxy-refused-retry` (`MUDFLAPS_PROXY_REFUSED_RETRY`, default `0`). An app
+with no machine, or whose machines have no service, gets no answer: the
+connection is closed, as on Fly, which does so after about 2 s on HTTP and 5 s
+on HTTPS (measured 2026-12-23), mudflaps at once.
 Every answer carries a `fly-request-id` of the shape of Fly's, a ULID and a
 region; the region is always `local`, where Fly names the edge that took the
 request.

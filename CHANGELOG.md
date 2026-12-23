@@ -278,6 +278,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   must name the pending version, or none.
 - `ps` on a machine that is `replacing` answers `412`, as `exec` does.
 - The proxy's answers carry a `fly-request-id`, as Fly's do.
+- The proxy answered `503` to a request for an app with no machine, or whose
+  machines have no service. As on Fly, it now closes the connection without an
+  answer.
 - As on Fly, a stop and a suspension answer `{"ok": true}`, as a restart does,
   instead of `{}`; writing a metadata key records a `metadata_update` event; and
   creating a machine whose config has no `image` answers `400` (`config.image
@@ -328,6 +331,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or a `min_secrets_version` still to come) answered `200`, booted the old version
   and was lost: the promotion left the machine `stopped`. As on Fly it now answers
   `412`, `machine getting replaced, refusing to start`.
+- The proxy could leave a connection it was to close, such as one whose request
+  says `Connection: close`, open until the idle timeout, 60 s.
 - Docker backend: deleting an app right after destroying one of its machines
   with `force` answered `500`, because the daemon was still removing the
   machine's container and refused a second removal (`409`, "removal … already

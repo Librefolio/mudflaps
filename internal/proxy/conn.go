@@ -43,34 +43,62 @@ func (l *idleListener) closeAll() {
 
 // idleConn pushes its deadline forward on every read and write, in both
 // directions at once, so a connection only dies when nothing moves at all.
-// Deadlines set by the HTTP server are ignored: this one owns them.
+// Deadlines set by the HTTP server are ignored: this one owns them. The one
+// exception is a read deadline in the past, with which the server interrupts a
+// read of its own, to close the connection or to hand it over.
 type idleConn struct {
 	net.Conn
 	timeout time.Duration
 	owner   *idleListener
 	once    sync.Once
+
+	mu          sync.Mutex
+	interrupted bool // reads fail until the server sets another deadline
 }
 
 func (c *idleConn) Read(b []byte) (int, error) {
-	_ = c.Conn.SetDeadline(time.Now().Add(c.timeout))
+	c.pushDeadline()
 	return c.Conn.Read(b)
 }
 
 func (c *idleConn) Write(b []byte) (int, error) {
-	_ = c.Conn.SetDeadline(time.Now().Add(c.timeout))
+	c.pushDeadline()
 	return c.Conn.Write(b)
+}
+
+// pushDeadline moves the idle limit forward. Interrupted reads stay so: one that
+// the server interrupts just before it begins would otherwise wait for the
+// client, and the server for it.
+func (c *idleConn) pushDeadline() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	limit := time.Now().Add(c.timeout)
+	if c.interrupted {
+		_ = c.Conn.SetWriteDeadline(limit)
+		return
+	}
+	_ = c.Conn.SetDeadline(limit)
 }
 
 // SetDeadline keeps only a deadline sooner than the idle one; clearing a
 // deadline is ignored (see capDeadline).
 func (c *idleConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.interrupted = past(t)
 	return c.capDeadline(t, c.Conn.SetDeadline)
 }
 
 // SetReadDeadline is SetDeadline for reads.
 func (c *idleConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.interrupted = past(t)
 	return c.capDeadline(t, c.Conn.SetReadDeadline)
 }
+
+// past is whether t is a deadline that has already gone by.
+func past(t time.Time) bool { return !t.IsZero() && t.Before(time.Now()) }
 
 // SetWriteDeadline is SetDeadline for writes.
 func (c *idleConn) SetWriteDeadline(t time.Time) error {

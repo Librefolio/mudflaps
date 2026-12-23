@@ -130,11 +130,15 @@ type target struct {
 }
 
 // errorResponse is a proxy failure: an HTTP status and a body that starts with
-// Fly's proxy error code when there is one.
+// Fly's proxy error code when there is one, or noAnswer and the reason.
 type errorResponse struct {
 	status int
 	body   string
 }
+
+// noAnswer, as the status of a failure, closes the connection without an
+// answer; the body goes to the log.
+const noAnswer = 0
 
 func (e *errorResponse) Error() string { return e.body }
 
@@ -203,6 +207,15 @@ func (p *Proxy) candidates(app string) ([]flaps.Machine, error) {
 	}), nil
 }
 
+// hasService is whether any machine of app has a service, whatever its state
+// and whether or not the proxy may route to it.
+func (p *Proxy) hasService(app string) bool {
+	machines, err := p.store.ListMachines(app)
+	return err == nil && slices.ContainsFunc(machines, func(m flaps.Machine) bool {
+		return m.Config != nil && len(m.Config.Services) > 0
+	})
+}
+
 // pick chooses a started machine for app, round-robin.
 func (p *Proxy) pick(app string, machines []flaps.Machine) (flaps.Machine, bool) {
 	var started []flaps.Machine
@@ -232,6 +245,10 @@ func (p *Proxy) route(r *http.Request) (target, error) {
 		return target{}, proxyError(http.StatusNotFound, "mudflaps proxy: no app answers for host %q", r.Host)
 	}
 	if len(machines) == 0 {
+		if !p.hasService(app) {
+			// Fly's proxy has nothing to connect to, and closes the connection.
+			return target{}, proxyError(noAnswer, "app %s has no machine with a service", app)
+		}
 		return target{}, proxyError(http.StatusServiceUnavailable, "PR04: no candidate machines found: app %s has no machine with an HTTP service", app)
 	}
 	m, ok := p.pick(app, machines)
@@ -351,13 +368,17 @@ func setForwardedHeaders(pr *httputil.ProxyRequest, region string) {
 	out.Header.Add("Via", "1.1 fly.io")
 }
 
-// fail writes a proxy error as plain text.
+// fail writes a proxy error as plain text, or ends the handler so that the
+// server closes the connection when there is no answer to give.
 func (p *Proxy) fail(w http.ResponseWriter, err error) {
 	var pe *errorResponse
 	if !errors.As(err, &pe) {
 		pe = proxyError(http.StatusBadGateway, "%v", err)
 	}
 	p.log.Debug("proxy error", "status", pe.status, "err", pe.body)
+	if pe.status == noAnswer {
+		panic(http.ErrAbortHandler)
+	}
 	setErrorHeaders(w)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(pe.status)

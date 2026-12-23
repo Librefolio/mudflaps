@@ -26,7 +26,8 @@ start.
 
 The `Host` header picks the app: `<app>.<domain>`, or — as on Fly — any
 hostname with a certificate on an app (`POST .../certificates/acme`). An
-unknown host answers `404`.
+unknown host answers `404`, and an app with no machine that has a service gets
+[no answer](#errors).
 
 A machine is a candidate when its config has an HTTP service — a port with
 the `http` handler, one published on port 80 preferred — and it is not
@@ -79,12 +80,18 @@ statuses are mudflaps' choice (Fly documents the codes, not the statuses):
 
 | Status | Body | When |
 | --- | --- | --- |
+| none | none, as on Fly (the reason in the log) | The app has no machine, or none of its machines has a service: the connection is closed. |
 | 404 | `mudflaps proxy: no app answers for host …` | Unknown host. |
-| 503 | `PR04: no candidate machines found …` | No machine with an HTTP service, or none started and none can be woken. |
+| 503 | `PR04: no candidate machines found …` | No machine with an HTTP service that is not cordoned, or none started and none can be woken. |
 | 503 | `PM03: machine wake timeout …` | A woken machine did not answer in time. |
 | 503 | `PM07: machine state change failed …` | The machine could not be started, or failed. |
 | 502 | none, as on Fly (`PC01` in the log) | Nothing listens on the internal port, also after `-proxy-refused-retry`. |
 | 502 | `PM05` / `PU02` | The machine cannot be reached, or the request failed midway. |
+
+Without an answer a client sees the connection closed: `curl` says `Empty reply
+from server`. Fly closes it too, but only after about 2 s on HTTP and 5 s on
+HTTPS, before the TLS handshake ends (measured 2026-12-23); mudflaps closes it
+at once. For machines without a service only HTTPS was measured.
 
 ## Not modeled
 
