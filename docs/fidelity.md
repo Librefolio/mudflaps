@@ -55,13 +55,18 @@ From the other states it boots as before (Fly's behavior there has not been
 measured). A destroyed machine is removed, so a subsequent operation returns
 `404` rather than resurrecting it.
 
-A start is accepted while the machine is still `replacing`; what Fly answers
-there has not been measured. The machine then reads `starting` until the new
-version is `started`, and the replacement records no `update stopped` event:
-that is mudflaps' choice, not a measure. The exception is an update still
-waiting to be promoted (`-update-promote-delay`, or a `min_secrets_version`
-still to come): the start boots the old version, and the promotion then leaves
-the machine `stopped`.
+While an update waits to be promoted (`-update-promote-delay`, or a
+`min_secrets_version` still to come) the machine reads `replacing`, at its old
+version, and a start answers `412` with `failed_precondition: machine getting
+replaced, refusing to start. Retry the start request after the replacement
+finishes`. So does Fly (measured 2026-12-23, in one update with `skip_launch`: two
+starts refused, the next one taken as soon as the new version read `stopped`).
+
+mudflaps also shows the new version `replacing`: at once without those delays,
+after the promotion with them. Fly has never been seen to, so there is no answer
+of its to copy, and a start is accepted: a client that waits for the new version
+and then starts it works on both. The machine then reads `starting` until the new
+version is `started`, and the replacement records no `update stopped` event.
 
 A stop, a suspension and a restart answer `{"ok": true}`, as on Fly. After a
 restart the machine reads `starting` until it is `started` again. On Fly a

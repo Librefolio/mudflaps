@@ -1215,10 +1215,15 @@ func restartable(m *flaps.Machine) error {
 
 // startable is Fly's precondition of a start, where created is a phase: a
 // created machine with a SettleDelay cannot be started until it has settled in
-// stopped.
+// stopped. Nor can one whose update still waits to be promoted. Once promoted, a
+// machine still replacing can: Fly never shows a new version there, and a client
+// that has seen it expects to start it.
 func startable(m *flaps.Machine) error {
 	if m.State == flaps.StateCreated && m.SettleDelay != nil {
 		return failedPrecondition("unable to start machine from current state: 'created'")
+	}
+	if m.State == flaps.StateReplacing && m.Pending != nil {
+		return failedPrecondition("machine getting replaced, refusing to start. Retry the start request after the replacement finishes")
 	}
 	return nil
 }

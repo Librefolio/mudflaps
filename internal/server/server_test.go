@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -434,6 +435,64 @@ func TestStartWhileReplaced(t *testing.T) {
 	h.clk.Advance(time.Hour)
 	if got := h.getMachine("demo", m.ID); got.State != flaps.StateStopped || got.InstanceID != updated.InstanceID {
 		t.Fatalf("machine updated after its start = %s at %s, want stopped at %s", got.State, got.InstanceID, updated.InstanceID)
+	}
+}
+
+// TestStartWhileAnUpdateWaits: as on Fly, a start is refused while an update
+// waits to be promoted and the machine reads replacing, at its old version. It
+// changes nothing, and one sent again after the replacement boots the new
+// version.
+func TestStartWhileAnUpdateWaits(t *testing.T) {
+	const wait = 10 * time.Second // 80 secrets versions, at 8 a second
+	for _, tc := range []struct {
+		name       string
+		delay      time.Duration
+		secrets    uint64
+		skipLaunch bool
+		rests      flaps.MachineState
+	}{
+		{"promote delay", wait, 0, true, flaps.StateStopped},
+		{"promote delay, launching", wait, 0, false, flaps.StateStarted},
+		{"secrets to come", 0, 80, true, flaps.StateStopped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarnessWith(t, Options{SecretsVersionRate: 8, UpdatePromoteDelay: tc.delay})
+			m := h.createStartedMachine("demo")
+			path := "/v1/apps/demo/machines/" + m.ID
+			req := flaps.CreateMachineRequest{Config: &flaps.MachineConfig{Image: "nginx:2"}, SkipLaunch: tc.skipLaunch}
+			if tc.secrets > 0 {
+				ahead := h.setSecret("demo", "TOKEN") + tc.secrets
+				req.MinSecretsVersion = &ahead
+			}
+			var updated flaps.Machine
+			h.ok(http.MethodPost, path, req, &updated)
+			before := h.getMachine("demo", m.ID)
+			if before.State != flaps.StateReplacing || before.InstanceID != m.InstanceID {
+				t.Fatalf("machine while the update waits = %s at %s, want replacing at %s", before.State, before.InstanceID, m.InstanceID)
+			}
+
+			const want = `{"error":"failed_precondition: machine getting replaced, refusing to start. Retry the start request after the replacement finishes"}`
+			code, body := h.do(http.MethodPost, path+"/start", nil, nil)
+			if code != http.StatusPreconditionFailed || strings.TrimSpace(string(body)) != want {
+				t.Fatalf("start = %d %s, want 412 %s", code, body, want)
+			}
+			h.clk.Advance(wait - time.Millisecond) // a start the backend was given would show by now
+			if after := h.getMachine("demo", m.ID); !reflect.DeepEqual(after, before) {
+				t.Fatalf("a refused start changed the machine:\n%+v\nwant\n%+v", after, before)
+			}
+
+			h.clk.Advance(time.Hour)
+			if got := h.getMachine("demo", m.ID); got.State != tc.rests || got.InstanceID != updated.InstanceID {
+				t.Fatalf("machine once replaced = %s at %s, want %s at %s", got.State, got.InstanceID, tc.rests, updated.InstanceID)
+			}
+			if code, body := h.do(http.MethodPost, path+"/start", nil, nil); code != http.StatusOK || !strings.Contains(string(body), `"previous_state":"`+string(tc.rests)+`"`) {
+				t.Fatalf("start once replaced = %d %s, want 200 from %s", code, body, tc.rests)
+			}
+			h.clk.Advance(time.Hour)
+			if got := h.getMachine("demo", m.ID); got.State != flaps.StateStarted || got.InstanceID != updated.InstanceID {
+				t.Fatalf("machine in the end = %s at %s, want started at %s", got.State, got.InstanceID, updated.InstanceID)
+			}
+		})
 	}
 }
 
