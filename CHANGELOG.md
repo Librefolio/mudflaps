@@ -379,6 +379,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   100 ms, doubling up to a minute), then a new container on the same volumes,
   with the secrets of the machine's version. The proxy waits for such a machine
   without starting it.
+- Docker backend: a stop asked for in the pause between a crash and the restart
+  of the machine's policy held the machine. Fly answers `{"ok": true}` there and
+  ignores it: no event, and the machine starts again. So does mudflaps now; a
+  stop holds the machine only if it comes while the machine runs.
 - Docker backend: an exit during a short restart of the daemon went unnoticed,
   and the machine read `started` with nothing running. Every started machine is
   now checked when the daemon's event stream opens again.

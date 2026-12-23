@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/intentius/mudflaps/internal/flaps"
+	"github.com/intentius/mudflaps/internal/store"
 )
 
 // TestStopOptions: a stop tells the backend the signal and the timeout of its
@@ -191,5 +193,51 @@ func TestSecondUpdateNamesTheFirst(t *testing.T) {
 	h.clk.Advance(time.Hour)
 	if got := h.getMachine("demo", m.ID); got.Config.Image != "nginx:3" || got.State != flaps.StateStarted {
 		t.Fatalf("in the end: %s, %s; want nginx:3, started", got.Config.Image, got.State)
+	}
+}
+
+// crashIn makes a machine read as the Docker backend leaves one whose process
+// has just crashed, in the pause before its restart policy starts it again: the
+// memory backend's processes never end on their own.
+func crashIn(t *testing.T, st *store.Store, app, id string, at time.Time) {
+	t.Helper()
+	exit := flaps.ExitRequest(flaps.ExitEvent{Restarting: true, ExitCode: 3}, at, 0)
+	if err := st.MoveMachineState(app, id, flaps.StateStarted, flaps.StateStopped, flaps.NewEvent(at, flaps.EventExit, "", exit)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStopBetweenCrashAndRestart: a stop asked for in the pause between a crash
+// and the restart is taken and ignored, as on Fly: it changes nothing of the
+// machine, records nothing and never reaches the backend, which starts it again.
+func TestStopBetweenCrashAndRestart(t *testing.T) {
+	st := store.New()
+	h, rec := newRecordingHarnessOn(t, st)
+	m := h.createStartedMachine("demo")
+	crashIn(t, st, "demo", m.ID, h.clk.Now())
+	path := "/v1/apps/demo/machines/" + m.ID
+	read := func() string {
+		t.Helper()
+		_, machine := h.do(http.MethodGet, path, nil, nil)
+		_, events := h.do(http.MethodGet, path+"/events?limit=50", nil, nil)
+		return string(machine) + string(events)
+	}
+	before, calls := read(), rec.log()
+	h.clk.Advance(time.Second)
+
+	for _, body := range []any{nil, map[string]string{"signal": "SIGKILL", "timeout": "10s"}} {
+		if code, answer := h.do(http.MethodPost, path+"/stop", body, nil); code != http.StatusOK || strings.TrimSpace(string(answer)) != `{"ok":true}` {
+			t.Fatalf("stop %v = %d %s, want 200 {\"ok\":true}", body, code, answer)
+		}
+	}
+	h.clk.Advance(time.Hour)
+	if got := read(); got != before {
+		t.Fatalf("after a stop in the pause the machine reads\n%s\nwant it as it was\n%s", got, before)
+	}
+	if got := rec.log(); !slices.Equal(got, calls) {
+		t.Fatalf("a stop in the pause reached the backend: %v", got[len(calls):])
+	}
+	if m, err := st.GetMachine("demo", m.ID); err != nil || !m.AwaitingRestart() {
+		t.Fatalf("after a stop in the pause the machine does not await its restart: %s %v", m.State, err)
 	}
 }

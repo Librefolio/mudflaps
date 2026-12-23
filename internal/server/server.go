@@ -1019,7 +1019,7 @@ func (s *Server) stopMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stop := func(app, id string) { s.backend.Stop(app, id, how) }
-	if _, ok := s.transition(w, r, flaps.StateStopping, stopRequested, nil, stop); ok {
+	if _, ok := s.transition(w, r, flaps.StateStopping, stopRequested, stoppable, stop); ok {
 		writeJSON(w, http.StatusOK, okResponse{true})
 	}
 }
@@ -1223,6 +1223,19 @@ func startable(m *flaps.Machine) error {
 	return nil
 }
 
+// errIgnored marks a request that succeeds without doing anything.
+var errIgnored = errors.New("the request changes nothing")
+
+// stoppable ignores the stop of a machine in the pause between a crash and its
+// restart: Fly takes it, records nothing, and the restart policy starts the
+// machine again all the same.
+func stoppable(m *flaps.Machine) error {
+	if m.AwaitingRestart() {
+		return errIgnored
+	}
+	return nil
+}
+
 // settleCreated moves a machine created with skip_launch to stopped, with an
 // update event and its version, as Fly does a few seconds after the create;
 // an update with skip_launch meanwhile leaves it created, with a new version,
@@ -1279,9 +1292,10 @@ func suspensionRequested(at time.Time) flaps.MachineEvent {
 // transition sets a transient state, records the event asked makes of the
 // request, and schedules the advance to rest. allowed, when not nil, vets the
 // machine as it is (after its host): an error that is a failedPrecondition
-// answers 412 and changes nothing. It returns the machine's previous state and
-// whether it succeeded; on failure it has already written the error response,
-// and the caller writes the success body (which differs per endpoint).
+// answers 412 and changes nothing, and errIgnored succeeds, changing nothing
+// either. It returns the machine's previous state and whether it succeeded; on
+// failure it has already written the error response, and the caller writes the
+// success body (which differs per endpoint).
 func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient flaps.MachineState, asked func(time.Time) flaps.MachineEvent, allowed func(*flaps.Machine) error, advance func(app, id string)) (flaps.MachineState, bool) {
 	app, mID := r.PathValue("app"), r.PathValue("id")
 	if s.rejectIfLeased(w, r, app, mID) {
@@ -1295,16 +1309,19 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request, transient fl
 		if err := checkHost("machine", m.HostStatus); err != nil {
 			return err
 		}
+		prev = m.State
 		if allowed != nil {
 			if err := allowed(m); err != nil {
 				return err
 			}
 		}
-		prev = m.State
 		m.State = transient
 		m.AddEvent(asked(s.clk.Now()))
 		return nil
 	})
+	if errors.Is(err, errIgnored) {
+		return prev, true
+	}
 	if s.handleFailedPrecondition(w, err) || s.handleHostDown(w, err) || s.handleLookupError(w, err) {
 		return "", false
 	}

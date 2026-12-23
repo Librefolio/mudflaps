@@ -147,9 +147,14 @@ func (b *recordingBackend) DestroyApp(ctx context.Context, app string) error {
 // recordingBackend.
 func newRecordingHarness(t *testing.T) (*harness, *recordingBackend) {
 	t.Helper()
+	return newRecordingHarnessOn(t, store.New())
+}
+
+// newRecordingHarnessOn is newRecordingHarness on a store of the test's own.
+func newRecordingHarnessOn(t *testing.T, st *store.Store) (*harness, *recordingBackend) {
+	t.Helper()
 	clk := clock.NewFake(time.Time{})
 	opts := withDefaults(Options{Version: "test", Clock: clk})
-	st := store.New()
 	rec := &recordingBackend{Backend: machine.NewAdvancer(st, clk, opts.Delays, nil)}
 	ts := httptest.NewServer(newServer(opts, st, rec).Handler())
 	t.Cleanup(ts.Close)

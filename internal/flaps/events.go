@@ -229,7 +229,8 @@ func (m *Machine) VersionEvents() []MachineEvent {
 
 // AwaitingRestart reports whether the machine is stopped only until its restart
 // policy starts it again: its process ended on its own, and nothing has been
-// asked of the machine since.
+// asked of the machine since but a stop, which is ignored there and leaves no
+// event.
 func (m *Machine) AwaitingRestart() bool {
 	events := m.lifecycleEvents()
 	if m.State != StateStopped || len(events) == 0 {
