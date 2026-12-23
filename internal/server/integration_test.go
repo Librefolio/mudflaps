@@ -725,8 +725,8 @@ func TestIntegrationSharedContainers(t *testing.T) {
 }
 
 // TestIntegrationUpdateWaitsForItsSecrets: while an update waits for a secrets
-// version still to come, the old container runs on; the new one, once it is
-// there, has the new config and secrets.
+// version still to come, the old container runs on, and a start is refused; the
+// new one, once it is there, has the new config and secrets.
 func TestIntegrationUpdateWaitsForItsSecrets(t *testing.T) {
 	s := startStack(t, time.Hour)
 	dc := dockerClient(t)
@@ -742,6 +742,9 @@ func TestIntegrationUpdateWaitsForItsSecrets(t *testing.T) {
 	}
 	var updated flaps.Machine
 	s.mustJSON(body, &updated)
+	if code, body := s.do(http.MethodPost, "/v1/apps/late/machines/"+m.ID+"/start", nil, nil); code != http.StatusPreconditionFailed {
+		t.Fatalf("start while the update waits = %d %s, want 412", code, body)
+	}
 	time.Sleep(time.Second)
 	name := strings.TrimPrefix(itNamespace, "itest-") + "-late-" + m.ID
 	in, err := dc.InspectContainer(t.Context(), name)

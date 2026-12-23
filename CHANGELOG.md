@@ -324,6 +324,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read `stopped` for a moment before `started`, on both backends, so a client
   that polled it took the new version for one that had ended. It now reads
   `starting` until it is `started`, with no `update stopped` event.
+- A start asked for while an update waited to be promoted (`-update-promote-delay`,
+  or a `min_secrets_version` still to come) answered `200`, booted the old version
+  and was lost: the promotion left the machine `stopped`. As on Fly it now answers
+  `412`, `machine getting replaced, refusing to start`.
 - Docker backend: deleting an app right after destroying one of its machines
   with `force` answered `500`, because the daemon was still removing the
   machine's container and refused a second removal (`409`, "removal … already
