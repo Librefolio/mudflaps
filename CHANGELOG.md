@@ -129,9 +129,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for that long, keeping `min_machines_running`. Services that say nothing
   autostart and never autostop, as on Fly.
 - `/.fly/api` for docker machines: each machine gets a Unix socket mounted at
-  `/.fly/api` that serves the Machines API restricted to its own app (other
-  apps and org-wide routes answer `403`), reachable by non-root processes. It
-  lives in mudflaps' data directory (`MUDFLAPS_DATA_DIR`, `/var/lib/mudflaps`
+  `/.fly/api` that serves only what Fly's does: the machine may suspend and stop
+  itself, read and write its metadata and list its app's secrets, and anything
+  else answers `403` (`unauthorized`). As on Fly only root can use it, until it
+  gives the socket to another user, and every boot gets a new one. It lives in
+  mudflaps' data directory (`MUDFLAPS_DATA_DIR`, `/var/lib/mudflaps`
   in the image, emptied per namespace at start and stop): on the host it is
   bind-mounted; in a container the directory is a named volume
   (`MUDFLAPS_DATA_VOLUME`) that machines mount with a subpath (Engine API

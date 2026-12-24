@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -63,7 +64,7 @@ func TestMain(m *testing.M) {
 		_, err = client.Negotiate(ctx)
 	}
 	if err == nil {
-		err = buildMachineImage(ctx, client)
+		err = buildMachineImage(ctx, client, itImage, "1000:1000")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "integration:", err)
@@ -102,8 +103,8 @@ func TestMain(m *testing.M) {
 }
 
 // buildMachineImage compiles the docker backend's test workload and builds
-// it into a FROM scratch image that runs as 1000:1000.
-func buildMachineImage(ctx context.Context, c *docker.Client) error {
+// it into a FROM scratch image that runs as user.
+func buildMachineImage(ctx context.Context, c *docker.Client, image, user string) error {
 	tmp, err := os.MkdirTemp("", "mudflaps-itest-")
 	if err != nil {
 		return err
@@ -121,7 +122,7 @@ func buildMachineImage(ctx context.Context, c *docker.Client) error {
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	dockerfile := "FROM scratch\nCOPY machine /machine\nCOPY --chown=1000:1000 data /data\nUSER 1000:1000\nENTRYPOINT [\"/machine\"]\n"
+	dockerfile := "FROM scratch\nCOPY machine /machine\nCOPY --chown=" + user + " data /data\nUSER " + user + "\nENTRYPOINT [\"/machine\"]\n"
 	_ = tw.WriteHeader(&tar.Header{Name: "data/", Mode: 0o755, Typeflag: tar.TypeDir})
 	for _, f := range []struct {
 		name string
@@ -134,7 +135,7 @@ func buildMachineImage(ctx context.Context, c *docker.Client) error {
 	if err := tw.Close(); err != nil {
 		return err
 	}
-	return c.BuildImage(ctx, itImage, "linux/amd64", &buf)
+	return c.BuildImage(ctx, image, "linux/amd64", &buf)
 }
 
 // stack is a running mudflaps: the API on an httptest server, the docker
@@ -192,7 +193,7 @@ func startStackWith(t *testing.T, idle time.Duration, mutate func(*docker.Config
 	go func() { _ = srv.Proxy().Serve(ctx, ln); close(done) }()
 	s := &stack{harness: &harness{t: t, ts: ts}, srv: srv, proxy: "http://" + ln.Addr().String(), dataDir: cfg.DataDir}
 	t.Cleanup(func() {
-		for _, app := range []string{"web", "idle", "snap", "down", "skip", "race", "shared", "late", "crash"} {
+		for _, app := range []string{"web", "idle", "snap", "down", "skip", "race", "shared", "late", "crash", "self"} {
 			s.do(http.MethodDelete, "/v1/apps/"+app, nil, nil)
 		}
 		cancel()
@@ -207,10 +208,16 @@ func startStackWith(t *testing.T, idle time.Duration, mutate func(*docker.Config
 // with the given extra service members, and waits for it to start.
 func (s *stack) app(name, serviceExtra string) flaps.Machine {
 	s.t.Helper()
+	return s.appOn(itImage, name, "", serviceExtra)
+}
+
+// appOn is app on another image of the workload, with extra env members.
+func (s *stack) appOn(image, name, envExtra, serviceExtra string) flaps.Machine {
+	s.t.Helper()
 	if code, body := s.do(http.MethodPost, "/v1/apps", flaps.CreateAppRequest{Name: name, OrgSlug: "personal"}, nil); code != http.StatusCreated {
 		s.t.Fatalf("create app %s: %d %s", name, code, body)
 	}
-	cfg := `{"image": "` + itImage + `", "env": {"PORT": "8080"},
+	cfg := `{"image": "` + image + `", "env": {"PORT": "8080"` + envExtra + `},
 	  "services": [{"protocol": "tcp", "internal_port": 8080, "ports": [{"port": 80, "handlers": ["http"]}]` + serviceExtra + `}]}`
 	code, body := s.do(http.MethodPost, "/v1/apps/"+name+"/machines", map[string]any{"config": rawJSON(cfg)}, nil)
 	if code != http.StatusOK {
@@ -285,10 +292,8 @@ func (s *stack) countEvents(app, id, typ string) int {
 	return n
 }
 
-// TestIntegrationProxy: the proxy routes to the container, wakes a stopped
-// and a suspended machine (once, however many requests arrive together), and
-// a machine suspends itself through /.fly/api and is woken by the next
-// request; /.fly/api serves only the machine's own app.
+// TestIntegrationProxy: the proxy routes to the container, and wakes a stopped
+// and a suspended machine (once, however many requests arrive together).
 func TestIntegrationProxy(t *testing.T) {
 	s := startStack(t, time.Hour)
 	m := s.app("web", "")
@@ -335,23 +340,73 @@ func TestIntegrationProxy(t *testing.T) {
 	if after := s.countEvents("web", m.ID, flaps.EventStart); after != before+1 {
 		t.Fatalf("start events went from %d to %d, want exactly one more", before, after)
 	}
+}
 
-	// /.fly/api: the machine's own app is served, others are refused.
-	if _, body := s.via("web", "/flyapi?path=/v1/apps/web/machines/"+m.ID); !strings.HasPrefix(body, "200 ") || !strings.Contains(body, m.ID) {
-		t.Fatalf("own machine through /.fly/api = %q", body)
+// TestIntegrationFlyAPI: /.fly/api refuses a process that is not root until
+// root gives it the socket. Then it serves the machine's metadata but not the
+// machine, and the machine suspends itself through it and is woken by the next
+// request. A suspension leaves the socket given; a restart does not.
+func TestIntegrationFlyAPI(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	dc, image := dockerClient(t), itImage+"-root"
+	if err := buildMachineImage(ctx, dc, image, "0:0"); err != nil {
+		t.Fatal(err)
 	}
-	if _, body := s.via("web", "/flyapi?path=/v1/apps/other/machines"); !strings.HasPrefix(body, "403 ") {
-		t.Fatalf("another app through /.fly/api = %q, want 403", body)
+	t.Cleanup(func() {
+		if err := dc.RemoveImage(context.Background(), image, true); err != nil {
+			t.Errorf("removing the root image: %v", err)
+		}
+	})
+	s := startStack(t, time.Hour)
+	// On the host the socket belongs to mudflaps' user: the machine's process
+	// runs as another one.
+	user := strconv.Itoa(os.Getuid() + 1)
+	m := s.appOn(image, "self", `, "RUN_AS": "`+user+`"`, "")
+	if _, body := s.via("self", "/whoami"); body != user+"\n" {
+		t.Fatalf("workload uid = %q, want %s", body, user)
+	}
+	own := "/v1/apps/self/machines/" + m.ID
+	refused := func(when string) {
+		t.Helper()
+		if code, body := s.via("self", "/flyapi?path="+own+"/metadata"); code != http.StatusBadGateway || !strings.Contains(body, "permission denied") {
+			t.Fatalf("/.fly/api for a non-root process %s = %d %q, want permission denied", when, code, body)
+		}
+	}
+	served := func(when string) {
+		t.Helper()
+		if _, body := s.via("self", "/flyapi?path="+own+"/metadata"); body != "200 {}\n" {
+			t.Fatalf("own metadata through /.fly/api %s = %q", when, body)
+		}
+	}
+	refused("at first")
+	if out := s.exec("self", m.ID, "flyapi", own+"/metadata"); out != "200 {}\n" {
+		t.Fatalf("/.fly/api for the machine's root = %q, want it served", out)
 	}
 
-	// The machine suspends itself through /.fly/api; the next request wakes it.
-	if code, _ := s.via("web", "/suspend-self"); code != http.StatusAccepted {
+	s.exec("self", m.ID, "give", user)
+	served("once given")
+	if _, body := s.via("self", "/flyapi?path="+own); body != `403 {"error":"unauthorized"}`+"\n" {
+		t.Fatalf("own machine through /.fly/api = %q, want 403", body)
+	}
+
+	if code, _ := s.via("self", "/suspend-self"); code != http.StatusAccepted {
 		t.Fatalf("suspend-self = %d", code)
 	}
-	s.waitFor("web", m.ID, flaps.StateSuspended)
-	if code, body := s.via("web", "/"); code != 200 || body != hello {
+	s.waitFor("self", m.ID, flaps.StateSuspended)
+	if code, body := s.via("self", "/"); code != 200 || body != "hello from "+m.ID+"\n" {
 		t.Fatalf("waking the self-suspended machine = %d %q", code, body)
 	}
+	served("after a suspension")
+
+	if code, body := s.do(http.MethodPost, own+"/restart", nil, nil); code != http.StatusOK {
+		t.Fatalf("restart: %d %s", code, body)
+	}
+	s.waitFor("self", m.ID, flaps.StateStarted)
+	if code, body := s.via("self", "/"); code != 200 {
+		t.Fatalf("after the restart = %d %q", code, body)
+	}
+	refused("after a restart")
 }
 
 // TestIntegrationAutostop: a machine without traffic is suspended by the

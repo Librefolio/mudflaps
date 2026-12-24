@@ -25,7 +25,7 @@ const subpathAPIVersion = "1.45"
 
 // flyAPI serves each machine its own /.fly/api: a Unix socket in a directory
 // of its own under root, mounted into the machine's container. Through it the
-// machine reaches the Machines API, restricted to its own app.
+// machine reaches the few routes of the Machines API in socketRoutes.
 type flyAPI struct {
 	root    string // one directory per machine below it
 	volume  string // the named volume holding the data dir, when mudflaps runs in a container
@@ -63,7 +63,7 @@ func (b *Backend) setupFlyAPI() error {
 		volume = b.cfg.DataVolume
 	}
 	root := filepath.Join(b.dataRoot, "flyapi")
-	// 0755 down the path: a machine process of any user must reach its socket.
+	// 0755 down the path: a machine's root may give the socket to another user.
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("/.fly/api: %w", err)
 	}
@@ -74,7 +74,7 @@ func (b *Backend) setupFlyAPI() error {
 }
 
 // SetAPIHandler is how the server hands the backend its Machines API handler,
-// which every /.fly/api socket serves (restricted to the machine's app).
+// which every /.fly/api socket serves (restricted to socketRoutes).
 func (b *Backend) SetAPIHandler(h http.Handler) {
 	if b.api == nil {
 		return
@@ -96,13 +96,18 @@ func (a *flyAPI) mount(app, machineID string) Mount {
 	return Mount{Type: "bind", Source: filepath.Join(a.root, machineDir(app, machineID)), Target: flyAPIMountPoint}
 }
 
-// open starts serving a machine's socket, if it is not already served.
+// open serves a machine's socket for the container about to boot. As on Fly
+// after a restart, the socket is new at every boot, with mode 0755: connecting
+// takes write permission, so only the machine's root can, until it gives the
+// socket to another user. One served since an earlier boot is replaced, and not just set
+// back, since its owner may no longer be mudflaps' own user.
 func (a *flyAPI) open(app, machineID string) error {
 	key := app + "/" + machineID
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, ok := a.sockets[key]; ok {
-		return nil
+	if s, ok := a.sockets[key]; ok {
+		_ = s.srv.Close()
+		delete(a.sockets, key)
 	}
 	dir := filepath.Join(a.root, machineDir(app, machineID))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -110,17 +115,18 @@ func (a *flyAPI) open(app, machineID string) error {
 	}
 	_ = os.Chmod(dir, 0o755)
 	path := filepath.Join(dir, "api")
-	_ = os.Remove(path)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("/.fly/api: %w", err)
+	}
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		return fmt.Errorf("/.fly/api: %w", err)
 	}
-	// Any user in the container may talk to it, as on Fly.
-	if err := os.Chmod(path, 0o666); err != nil {
+	if err := os.Chmod(path, 0o755); err != nil {
 		_ = ln.Close()
 		return err
 	}
-	srv := &http.Server{Handler: a.scoped(app), ReadHeaderTimeout: 30 * time.Second}
+	srv := &http.Server{Handler: a.scoped(app, machineID), ReadHeaderTimeout: 30 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			a.log("/.fly/api socket stopped", "app", app, "machine", machineID, "err", err)
@@ -170,32 +176,50 @@ func (a *flyAPI) closeAll() {
 	_ = os.RemoveAll(a.root)
 }
 
-// scoped serves the Machines API for one app only: /v1/apps/<app> and below.
-// Anything else — another app, the app list, org-wide routes — is refused
-// with 403, as a machine's own token would be on Fly.
-func (a *flyAPI) scoped(app string) http.Handler {
-	prefix := "/v1/apps/" + app
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := r.URL.Path
-		if p != prefix && !strings.HasPrefix(p, prefix+"/") {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(flaps.ErrorResponse{Error: "this machine's /.fly/api only serves app " + app})
-			return
-		}
-		a.mu.Lock()
-		h := a.handler
-		a.mu.Unlock()
-		if h == nil {
-			http.Error(w, "the Machines API is not wired to /.fly/api", http.StatusServiceUnavailable)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
+// socketRoutes are the requests a machine may send over its socket, about itself
+// and its own app: those Fly answered there without a token (measured
+// 2026-12-22). Everything else is refused, also the two reads of secrets that
+// Fly allows besides (measured 2026-12-23): a single one, and their values.
+var socketRoutes = []string{
+	"POST /v1/apps/{app}/machines/{id}/suspend",
+	"POST /v1/apps/{app}/machines/{id}/stop",
+	"GET /v1/apps/{app}/machines/{id}/metadata",
+	"POST /v1/apps/{app}/machines/{id}/metadata/{key}",
+	"GET /v1/apps/{app}/secrets",
 }
 
-// ensureFlyAPI opens the machine's socket before its container is built, and
-// returns the mount for it (nil when /.fly/api is off).
+// scoped serves socketRoutes of the Machines API to one machine, and refuses
+// any other request as Fly does, before looking at it: with a 403.
+func (a *flyAPI) scoped(app, machineID string) http.Handler {
+	refuse := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(flaps.ErrorResponse{Error: "unauthorized"})
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", refuse)
+	for _, route := range socketRoutes {
+		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
+			id := r.PathValue("id") // "" on the app's own routes
+			if r.PathValue("app") != app || (id != "" && id != machineID) || r.URL.Query().Has("show_secrets") {
+				refuse(w, r)
+				return
+			}
+			a.mu.Lock()
+			h := a.handler
+			a.mu.Unlock()
+			if h == nil {
+				http.Error(w, "the Machines API is not wired to /.fly/api", http.StatusServiceUnavailable)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	return mux
+}
+
+// ensureFlyAPI opens a new socket for the machine before its container is built,
+// and returns the mount for it (nil when /.fly/api is off).
 func (b *Backend) ensureFlyAPI(_ context.Context, app, machineID string) (*Mount, error) {
 	if b.api == nil {
 		return nil, nil
