@@ -4,6 +4,7 @@
 //
 //	machine [serve]          run until SIGTERM (then exit 0) or SIGINT (130);
 //	                         CRASH_AFTER=<duration> CRASH_CODE=<n> exit early;
+//	                         RUN_AS=<uid> drop from root to that user first;
 //	                         with PORT=<n>, serve HTTP there:
 //	                           /             "hello from <FLY_MACHINE_ID>"
 //	                           /whoami       the process's uid
@@ -16,6 +17,8 @@
 //	machine write PATH TEXT  write a file
 //	machine env NAME         print an environment variable
 //	machine pwd              print the working directory
+//	machine give UID         give /.fly/api to a user, as root
+//	machine flyapi PATH      GET path on /.fly/api, print "<status> <body>"
 //	machine get URL          print the body of an HTTP GET (exit 1 unless 200)
 package main
 
@@ -61,6 +64,20 @@ func main() {
 		fmt.Println(os.Getenv(args[1]))
 	case args[0] == "uid":
 		fmt.Println(os.Getuid())
+	case args[0] == "give" && len(args) == 2:
+		uid, err := strconv.Atoi(args[1])
+		if err == nil {
+			err = os.Chown("/.fly/api", uid, -1)
+		}
+		if err != nil {
+			fail(err)
+		}
+	case args[0] == "flyapi" && len(args) == 2:
+		out, err := getFlyAPI(args[1])
+		if err != nil {
+			fail(err)
+		}
+		fmt.Print(out)
 	case args[0] == "pwd":
 		dir, err := os.Getwd()
 		if err != nil {
@@ -85,9 +102,15 @@ func main() {
 }
 
 // serve waits for SIGTERM, and exits 0, or for SIGINT, and exits 130; or it
-// exits on its own after CRASH_AFTER with CRASH_CODE; with PORT it also serves HTTP. As PID 1 it ignores the
-// signals it does not handle.
+// exits on its own after CRASH_AFTER with CRASH_CODE. With RUN_AS it first drops
+// to that user, as an entrypoint does; with PORT it also serves HTTP. As PID 1
+// it ignores the signals it does not handle.
 func serve() {
+	if as := os.Getenv("RUN_AS"); as != "" {
+		if err := runAs(as); err != nil {
+			fail(err)
+		}
+	}
 	if port := os.Getenv("PORT"); port != "" {
 		go serveHTTP(port)
 	}
@@ -107,6 +130,21 @@ func serve() {
 	os.Exit(0)
 }
 
+// runAs drops from root to a user, and to the group of the same number.
+func runAs(user string) error {
+	uid, err := strconv.Atoi(user)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Setgroups(nil); err != nil {
+		return err
+	}
+	if err := syscall.Setgid(uid); err != nil {
+		return err
+	}
+	return syscall.Setuid(uid)
+}
+
 // flyAPI is an HTTP client for the machine's /.fly/api socket.
 var flyAPI = &http.Client{Transport: &http.Transport{
 	DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -114,6 +152,17 @@ var flyAPI = &http.Client{Transport: &http.Transport{
 		return d.DialContext(ctx, "unix", "/.fly/api")
 	},
 }}
+
+// getFlyAPI sends a GET over /.fly/api and returns "<status> <body>".
+func getFlyAPI(path string) (string, error) {
+	resp, err := flyAPI.Get("http://flaps" + path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return fmt.Sprintf("%d %s", resp.StatusCode, body), err
+}
 
 func serveHTTP(port string) {
 	mux := http.NewServeMux()
@@ -124,14 +173,12 @@ func serveHTTP(port string) {
 		fmt.Fprintln(w, os.Getuid())
 	})
 	mux.HandleFunc("/flyapi", func(w http.ResponseWriter, r *http.Request) {
-		resp, err := flyAPI.Get("http://flaps" + r.URL.Query().Get("path"))
+		out, err := getFlyAPI(r.URL.Query().Get("path"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(resp.Body)
-		fmt.Fprintf(w, "%d %s", resp.StatusCode, body)
+		_, _ = io.WriteString(w, out)
 	})
 	mux.HandleFunc("/suspend-self", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusAccepted)

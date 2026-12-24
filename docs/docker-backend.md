@@ -204,19 +204,38 @@ it cannot find yet.
 ## /.fly/api
 
 Each machine gets the socket Fly gives it: `/.fly/api`, an HTTP server on a
-Unix socket that speaks the Machines API — restricted to the machine's own
-app (`/v1/apps/<app>` and below; anything else answers `403`).
-`FLY_APP_NAME` and `FLY_MACHINE_ID` say which machine it is:
+Unix socket that speaks a few routes of the Machines API without a token (see
+[What it serves](#what-it-serves)). `FLY_APP_NAME` and `FLY_MACHINE_ID` say which
+machine it is:
 
 ```sh
 curl --unix-socket /.fly/api \
   -X POST "http://flaps/v1/apps/$FLY_APP_NAME/machines/$FLY_MACHINE_ID/suspend"
 ```
 
+Only root can use it, as on Fly, where the socket is `root:root 0755` and a
+process of user 1000 gets `permission denied` (measured 2026-12-22): connecting
+to a Unix socket takes write permission. A process that drops to another user
+must be given the socket first, by the machine's root:
+
+```sh
+chown -h 1000 /.fly/api   # in the entrypoint, before it drops to user 1000
+```
+
+The socket is new at every boot, so the entrypoint gives it each time; a
+suspension leaves it as it is. On Fly this was measured for a start, a restart
+and a suspension; that an update and the restart policy also bring a new one is
+inferred. One difference from Fly remains: the socket belongs to mudflaps' own
+user, which root in the machine does not notice. In the image that is `nonroot`
+(65532); mudflaps run on the host by user 1000 lets a machine's user 1000 in,
+where Fly refuses it.
+
+Give away the socket, not the `/.fly` directory: mudflaps could not replace the
+socket in it at the next boot, which then fails.
+
 mudflaps creates the socket in
-`<data dir>/<namespace>/flyapi/<app>-<machine id>/api`, mode `0666` in `0755`
-directories so a non-root process (say `1000:1000`) can use it, and mounts
-that directory at `/.fly` in the machine:
+`<data dir>/<namespace>/flyapi/<app>-<machine id>/api`, and mounts that directory
+at `/.fly` in the machine:
 
 - mudflaps on the host: a bind mount; the data dir is `MUDFLAPS_DATA_DIR`, by
   default a directory under the system temp dir;
@@ -225,6 +244,34 @@ that directory at `/.fly` in the machine:
   (Engine API 1.45 or later). The image sets `MUDFLAPS_DATA_DIR=/var/lib/mudflaps`
   and owns that directory as `nonroot`, so a fresh volume mounted there is
   writable. Without the volume, `/.fly/api` is off (mudflaps says so at start).
+
+### What it serves
+
+Whoever has the socket can send only requests that Fly accepted there (measured
+2026-12-22 and 2026-12-23):
+
+| Request | About |
+|---|---|
+| `POST …/machines/{id}/suspend`, `POST …/machines/{id}/stop` | the machine itself |
+| `GET …/machines/{id}/metadata`, `POST …/machines/{id}/metadata/{key}` | the machine itself |
+| `GET …/secrets` | its own app |
+
+Everything else answers `403` with `{"error":"unauthorized"}`, before the request
+is looked at. These refusals were measured on Fly:
+
+- reading, updating or destroying the machine itself, and an `exec` in it;
+- listing the app's machines or volumes, and creating a machine, also an invalid
+  one;
+- writing or deleting a secret;
+- reading, suspending or stopping a machine of another app, and its metadata and
+  secrets.
+
+Two reads differ: Fly also answers `GET …/secrets/{name}` there, and gives the
+values of the app's secrets with `show_secrets=true`. mudflaps refuses both.
+
+The others are mudflaps' choice, to refuse what Fly has not been seen to accept:
+`start` and `restart`, deleting a metadata key, another machine of the same app,
+and any route not named here.
 
 ## Host status
 
